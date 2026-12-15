@@ -264,6 +264,7 @@
    * Parse multi-line text into blackout ranges.
    * Accepts lines like:
    *   "0:15 - 0:30 Flashing lights"
+   *   "- 0:15 - 0:30: Flashing lights"
    *   "1:05-1:20"
    *   "2:00 to 2:15 Spoiler"
    *   "10, 25"
@@ -275,7 +276,7 @@
     const lines = text.split(/\r?\n/);
     const ranges = [];
     const errors = [];
-    const linePattern = /^\s*([0-9:.]+)\s*(?:-|–|—|,|\bto\b)\s*([0-9:.]+)(?:\s+(.*))?$/i;
+    const linePattern = /^(?:[-*•]\s+)?(\d[0-9:.]*\d|\d)\s*(?:-|–|—|,|\bto\b)\s*(\d[0-9:.]*\d|\d)(?:\s*[-–—:]\s*|\s+|$)(.*)$/i;
 
     for (let i = 0; i < lines.length; i++) {
       const raw = lines[i].trim();
@@ -320,6 +321,36 @@
       .join('\n');
   }
 
+  /**
+   * Build clamped, visually coalesced [start, end] marker segments for a timeline
+   * of the given duration, capped at maxMarkers to keep DOM/RAM lightweight.
+   */
+  function buildVisualMarkers(mergedIntervals, duration, maxMarkers) {
+    const cap = typeof maxMarkers === 'number' && maxMarkers > 0 ? Math.floor(maxMarkers) : 250;
+    if (!Array.isArray(mergedIntervals) || mergedIntervals.length === 0) return [];
+    if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) return [];
+
+    const visual = [];
+    const minGapSec = mergedIntervals.length > cap ? duration * 0.0025 : 0;
+
+    for (let i = 0; i < mergedIntervals.length; i++) {
+      const start = Math.max(0, Math.min(mergedIntervals[i][0], duration));
+      const end = Math.max(start, Math.min(mergedIntervals[i][1], duration));
+      if (end <= start) continue;
+
+      if (minGapSec > 0 && visual.length > 0 && start - visual[visual.length - 1][1] <= minGapSec) {
+        if (end > visual[visual.length - 1][1]) {
+          visual[visual.length - 1][1] = end;
+        }
+      } else {
+        visual.push([start, end]);
+        if (visual.length >= cap) break;
+      }
+    }
+
+    return visual;
+  }
+
   const api = {
     MAX_SECONDS,
     MAX_LABEL_LENGTH,
@@ -333,7 +364,8 @@
     evaluateState,
     computeNextTimerDelayMs,
     parseBulkRanges,
-    formatRangesAsText
+    formatRangesAsText,
+    buildVisualMarkers
   };
 
   if (typeof module !== 'undefined' && module.exports) {

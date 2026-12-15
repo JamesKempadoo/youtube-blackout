@@ -123,26 +123,43 @@ test('computeNextTimerDelayMs scales by playbackRate and clamps safely', () => {
   assert.equal(Core.computeNextTimerDelayMs(NaN, 10, 1), null);
 });
 
-test('parseBulkRanges parses multiple formats and reports bad lines', () => {
+test('parseBulkRanges parses multiple formats, bullets, colons, and reports bad lines', () => {
   const input = [
     '# comment line',
     '0:15 - 0:30 Flashing lights',
-    '1:05-1:20',
+    '- 0:40 - 0:50: Bullet with colon',
+    '• 1:05-1:20 — Bullet with em-dash',
     '2:00 to 2:15 Spoiler',
-    '10, 25',
+    '0, 5',
     'bad line here',
     '1:30 - 1:10 inverted'
   ].join('\n');
 
   const res = Core.parseBulkRanges(input);
-  assert.equal(res.ranges.length, 4);
+  assert.equal(res.ranges.length, 5);
   assert.deepEqual(res.ranges[0], { start: 15, end: 30, label: 'Flashing lights' });
-  assert.deepEqual(res.ranges[1], { start: 65, end: 80 });
-  assert.deepEqual(res.ranges[2], { start: 120, end: 135, label: 'Spoiler' });
-  assert.deepEqual(res.ranges[3], { start: 10, end: 25 });
+  assert.deepEqual(res.ranges[1], { start: 40, end: 50, label: 'Bullet with colon' });
+  assert.deepEqual(res.ranges[2], { start: 65, end: 80, label: 'Bullet with em-dash' });
+  assert.deepEqual(res.ranges[3], { start: 120, end: 135, label: 'Spoiler' });
+  assert.deepEqual(res.ranges[4], { start: 0, end: 5 });
   assert.equal(res.errors.length, 2);
-  assert.equal(res.errors[0].line, 6);
-  assert.equal(res.errors[1].line, 7);
+  assert.equal(res.errors[0].line, 7);
+  assert.equal(res.errors[1].line, 8);
+});
+
+test('buildVisualMarkers clamps to duration and caps DOM count for huge interval sets', () => {
+  assert.deepEqual(Core.buildVisualMarkers([[10, 20], [90, 150], [200, 220]], 100), [
+    [10, 20],
+    [90, 100]
+  ]);
+  assert.deepEqual(Core.buildVisualMarkers([[10, 20]], 0), []);
+
+  const many = [];
+  for (let i = 0; i < 1000; i++) {
+    many.push([i * 2, i * 2 + 1]);
+  }
+  const visual = Core.buildVisualMarkers(many, 2000, 250);
+  assert.ok(visual.length > 0 && visual.length <= 250);
 });
 
 test('formatRangesAsText round-trips cleanly with parseBulkRanges', () => {

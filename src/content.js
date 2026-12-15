@@ -8,10 +8,12 @@
 
   const OVERLAY_ID = 'yt-blackout-overlay';
   const MARKERS_ID = 'yt-blackout-markers';
+  const MAX_RENDERED_MARKERS = 250;
   const VIDEO_EVENTS = ['play', 'pause', 'seeking', 'seeked', 'ratechange', 'loadedmetadata', 'durationchange', 'ended'];
 
   let currentVideoId = null;
   let loadGeneration = 0;
+  let intervalsVersion = 0;
   let videoEl = null;
   let overlayEl = null;
   let markersEl = null;
@@ -116,7 +118,7 @@
       return;
     }
 
-    const sig = `${Math.round(duration * 10)}|${mergedIntervals.length}|${mergedIntervals[0][0]}|${mergedIntervals[mergedIntervals.length - 1][1]}`;
+    const sig = `${currentVideoId}|${Math.round(duration * 10)}|${intervalsVersion}`;
     if (markersEl && markersEl.parentElement === progressList && sig === lastMarkerSignature) {
       return;
     }
@@ -135,12 +137,13 @@
       }
     }
 
+    const visualIntervals = Core.buildVisualMarkers(mergedIntervals, duration, MAX_RENDERED_MARKERS);
+
     markersEl.textContent = '';
     const frag = document.createDocumentFragment();
-    for (let i = 0; i < mergedIntervals.length; i++) {
-      const start = Math.max(0, Math.min(mergedIntervals[i][0], duration));
-      const end = Math.max(start, Math.min(mergedIntervals[i][1], duration));
-      if (end <= start) continue;
+    for (let i = 0; i < visualIntervals.length; i++) {
+      const start = visualIntervals[i][0];
+      const end = visualIntervals[i][1];
 
       const bar = document.createElement('div');
       bar.className = 'yt-blackout-marker';
@@ -289,9 +292,11 @@
       if (gen !== loadGeneration || currentVideoId !== videoId) return;
       settings = ctx.settings;
       mergedIntervals = Core.mergeIntervals(ctx.ranges);
+      intervalsVersion++;
     } catch {
       if (gen !== loadGeneration) return;
       mergedIntervals = [];
+      intervalsVersion++;
     }
 
     if (mergedIntervals.length === 0) {
@@ -324,7 +329,7 @@
       if (changes[key]) {
         const ranges = Core.sanitizeRanges(changes[key].newValue);
         mergedIntervals = Core.mergeIntervals(ranges);
-        lastMarkerSignature = '';
+        intervalsVersion++;
         relevant = true;
       }
     }
@@ -390,9 +395,10 @@
   }
 
   function onKeyDown(e) {
-    if (!currentVideoId || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.repeat || !currentVideoId || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.key !== 'b' && e.key !== 'B') return;
-    if (isEditableTarget(e.target)) return;
+    const target = (typeof e.composedPath === 'function' && e.composedPath()[0]) || e.target;
+    if (isEditableTarget(target)) return;
 
     e.preventDefault();
     settings = { ...settings, enabled: !settings.enabled };

@@ -57,7 +57,7 @@
     els.clearAll.dataset.confirming = '';
   }
 
-  function exitEditMode() {
+  function resetForm() {
     editingId = null;
     els.submitBtn.textContent = 'Add';
     els.cancelEdit.classList.add('hidden');
@@ -65,6 +65,10 @@
     els.endInput.value = '';
     els.labelInput.value = '';
     showError('');
+  }
+
+  function exitEditMode() {
+    resetForm();
     renderRanges();
   }
 
@@ -140,12 +144,14 @@
     els.noRanges.classList.toggle('hidden', count > 0);
 
     const frag = document.createDocumentFragment();
-    for (const item of ranges) {
+    for (let i = 0; i < ranges.length; i++) {
+      const item = ranges[i];
       const li = document.createElement('li');
       li.className =
         'range-item' +
         (item.enabled === false ? ' disabled' : '') +
         (item.id === editingId ? ' editing' : '');
+      li.dataset.id = item.id;
 
       const rangeLabel = `${Core.formatTimestamp(item.start)} – ${Core.formatTimestamp(item.end)}`;
 
@@ -153,11 +159,8 @@
       cb.type = 'checkbox';
       cb.checked = item.enabled !== false;
       cb.title = 'Toggle this range';
+      cb.dataset.action = 'toggle';
       cb.setAttribute('aria-label', `Toggle range ${rangeLabel}`);
-      cb.addEventListener('change', () => {
-        item.enabled = cb.checked;
-        saveRanges();
-      });
 
       const main = document.createElement('div');
       main.className = 'range-main';
@@ -166,8 +169,8 @@
       timeBtn.type = 'button';
       timeBtn.className = 'range-time';
       timeBtn.title = 'Jump video to start time';
+      timeBtn.dataset.action = 'seek';
       timeBtn.textContent = rangeLabel;
-      timeBtn.addEventListener('click', () => seekTo(item.start));
       main.appendChild(timeBtn);
 
       if (item.label) {
@@ -185,28 +188,17 @@
       editBtn.type = 'button';
       editBtn.className = 'btn-icon';
       editBtn.title = 'Edit range';
+      editBtn.dataset.action = 'edit';
       editBtn.setAttribute('aria-label', `Edit range ${rangeLabel}`);
       editBtn.textContent = '✎';
-      editBtn.addEventListener('click', () => enterEditMode(item));
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'btn-delete';
       delBtn.title = 'Delete range';
+      delBtn.dataset.action = 'delete';
       delBtn.setAttribute('aria-label', `Delete range ${rangeLabel}`);
       delBtn.textContent = '×';
-      delBtn.addEventListener('click', () => {
-        if (editingId === item.id) {
-          editingId = null;
-          els.submitBtn.textContent = 'Add';
-          els.cancelEdit.classList.add('hidden');
-          els.startInput.value = '';
-          els.endInput.value = '';
-          els.labelInput.value = '';
-        }
-        ranges = ranges.filter((r) => r.id !== item.id);
-        saveRanges();
-      });
 
       actions.appendChild(editBtn);
       actions.appendChild(delBtn);
@@ -219,6 +211,41 @@
 
     els.rangeList.appendChild(frag);
   }
+
+  // Event delegation on rangeList: constant 2 listeners regardless of list size
+  els.rangeList.addEventListener('change', (e) => {
+    const target = e.target;
+    if (!target || target.dataset.action !== 'toggle') return;
+    const li = target.closest('.range-item');
+    if (!li) return;
+    const item = ranges.find((r) => r.id === li.dataset.id);
+    if (!item) return;
+    item.enabled = target.checked;
+    saveRanges();
+  });
+
+  els.rangeList.addEventListener('click', (e) => {
+    const btn = e.target && e.target.closest('button[data-action]');
+    if (!btn) return;
+    const li = btn.closest('.range-item');
+    if (!li) return;
+    const id = li.dataset.id;
+    const item = ranges.find((r) => r.id === id);
+    if (!item) return;
+
+    const action = btn.dataset.action;
+    if (action === 'seek') {
+      seekTo(item.start);
+    } else if (action === 'edit') {
+      enterEditMode(item);
+    } else if (action === 'delete') {
+      if (editingId === item.id) {
+        resetForm();
+      }
+      ranges = ranges.filter((r) => r.id !== item.id);
+      saveRanges();
+    }
+  });
 
   async function fillCurrentTime(inputEl) {
     const state = await getLiveVideoState();
@@ -298,18 +325,44 @@
     }
   });
 
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        // Fallback below
+      }
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    ta.remove();
+    return ok;
+  }
+
   els.copyAll.addEventListener('click', async () => {
     const text = Core.formatRangesAsText(ranges);
     if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
       if (copyFeedbackTimer !== null) clearTimeout(copyFeedbackTimer);
       els.copyAll.textContent = 'Copied!';
       copyFeedbackTimer = setTimeout(() => {
         els.copyAll.textContent = 'Copy';
         copyFeedbackTimer = null;
       }, 1500);
-    } catch {
+    } else {
       showError('Could not copy to clipboard.');
     }
   });
@@ -379,9 +432,6 @@
         target.end = end;
         target.label = label || undefined;
       }
-      editingId = null;
-      els.submitBtn.textContent = 'Add';
-      els.cancelEdit.classList.add('hidden');
     } else {
       ranges.push({
         id: makeRangeId(),
@@ -392,9 +442,7 @@
       });
     }
 
-    els.startInput.value = '';
-    els.endInput.value = '';
-    els.labelInput.value = '';
+    resetForm();
     await saveRanges();
     els.startInput.focus();
   });
@@ -442,6 +490,26 @@
       els.notYoutube.classList.remove('hidden');
     }
   }
+
+  ext.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== 'local') return;
+    if (changes[Storage.SETTINGS_KEY]) {
+      settings = Storage.normalizeSettings(changes[Storage.SETTINGS_KEY].newValue);
+      els.globalEnabled.checked = settings.enabled;
+      els.muteToggle.checked = settings.muteDuringBlackout;
+      els.markersToggle.checked = settings.showTimelineMarkers;
+    }
+    if (currentVideoId) {
+      const key = Storage.videoStorageKey(currentVideoId);
+      if (changes[key]) {
+        ranges = Core.sanitizeRanges(changes[key].newValue);
+        if (editingId !== null && !ranges.some((r) => r.id === editingId)) {
+          resetForm();
+        }
+        renderRanges();
+      }
+    }
+  });
 
   init();
 })();

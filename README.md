@@ -39,8 +39,9 @@ npm test
 
 ## Project Structure
 
-- `manifest.json` — Cross-browser Manifest V3 definition (Chrome & Firefox).
-- `src/core.js` — Pure timestamp parsing, formatting, interval merging, binary search, and URL parsing.
-- `src/content.js` & `src/content.css` — Lightweight YouTube overlay and event-driven scheduler.
+- `manifest.json` — Cross-browser Manifest V3 definition (Chrome & Firefox, including embedded videos).
+- `src/core.js` — Pure timestamp parsing, formatting, range sanitization, interval merging, binary search, timer math, and URL parsing.
+- `src/storage.js` — Shared Chrome/Firefox storage adapter and per-video key management.
+- `src/content.js` & `src/content.css` — Lightweight YouTube overlay, ad-aware playback hook, and event-driven scheduler.
 - `popup/` — Dark-mode popup UI for managing blackout ranges.
-- `tests/core.test.js` — Unit tests for the core engine.
+- `tests/` — Unit tests for the core engine and storage adapter.

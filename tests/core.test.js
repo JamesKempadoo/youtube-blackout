@@ -22,25 +22,52 @@ test('parseTimestamp rejects invalid inputs', () => {
   assert.equal(Core.parseTimestamp('abc'), null);
   assert.equal(Core.parseTimestamp('1:2:3:4'), null);
   assert.equal(Core.parseTimestamp(NaN), null);
+  assert.equal(Core.parseTimestamp(Infinity), null);
+  assert.equal(Core.parseTimestamp(Core.MAX_SECONDS + 1), null);
 });
 
-test('formatTimestamp formats cleanly', () => {
+test('formatTimestamp formats cleanly including sub-second zero padding and rollover', () => {
   assert.equal(Core.formatTimestamp(0), '0:00');
   assert.equal(Core.formatTimestamp(9), '0:09');
   assert.equal(Core.formatTimestamp(90), '1:30');
   assert.equal(Core.formatTimestamp(90.5), '1:30.5');
+  assert.equal(Core.formatTimestamp(1.05), '0:01.05');
+  assert.equal(Core.formatTimestamp(1.005), '0:01.005');
+  assert.equal(Core.formatTimestamp(59.9999), '1:00');
   assert.equal(Core.formatTimestamp(3661), '1:01:01');
+  assert.equal(Core.formatTimestamp(-5), '0:00');
 });
 
-test('extractVideoId supports watch, shorts, embed, live, and youtu.be', () => {
+test('extractVideoId supports watch, shorts, embed, live, nocookie, and youtu.be', () => {
   assert.equal(Core.extractVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
   assert.equal(Core.extractVideoId('https://m.youtube.com/watch?t=10&v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
   assert.equal(Core.extractVideoId('https://www.youtube.com/shorts/abcDEF_1234'), 'abcDEF_1234');
   assert.equal(Core.extractVideoId('https://www.youtube.com/embed/abcDEF-1234?autoplay=1'), 'abcDEF-1234');
+  assert.equal(Core.extractVideoId('https://www.youtube-nocookie.com/embed/abcDEF-1234'), 'abcDEF-1234');
   assert.equal(Core.extractVideoId('https://www.youtube.com/live/xyz12345678'), 'xyz12345678');
   assert.equal(Core.extractVideoId('https://youtu.be/dQw4w9WgXcQ?si=test'), 'dQw4w9WgXcQ');
   assert.equal(Core.extractVideoId('https://www.youtube.com/'), null);
   assert.equal(Core.extractVideoId('https://example.com/watch?v=dQw4w9WgXcQ'), null);
+  assert.equal(Core.extractVideoId('not-a-url'), null);
+});
+
+test('sanitizeRanges filters malformed entries, trims labels, and sorts', () => {
+  const cleaned = Core.sanitizeRanges([
+    null,
+    { start: 30, end: 20 },
+    { start: -1, end: 5 },
+    { start: NaN, end: 10 },
+    { id: 'b', start: 20, end: 25, label: '  spoiler  ', enabled: false },
+    { start: 5.1234, end: 10.5678, label: 'x'.repeat(100) }
+  ]);
+  assert.equal(cleaned.length, 2);
+  assert.equal(cleaned[0].start, 5.123);
+  assert.equal(cleaned[0].end, 10.568);
+  assert.equal(cleaned[0].enabled, true);
+  assert.equal(cleaned[0].label.length, Core.MAX_LABEL_LENGTH);
+  assert.equal(cleaned[1].id, 'b');
+  assert.equal(cleaned[1].label, 'spoiler');
+  assert.equal(cleaned[1].enabled, false);
 });
 
 test('mergeIntervals sorts, merges overlapping/adjacent ranges, and skips disabled', () => {
@@ -84,4 +111,14 @@ test('evaluateState handles large numbers of intervals efficiently', () => {
   assert.equal(merged.length, 5000);
   assert.deepEqual(Core.evaluateState(merged, 25002), { isBlackout: true, nextBoundary: 25004 });
   assert.deepEqual(Core.evaluateState(merged, 25006), { isBlackout: false, nextBoundary: 25010 });
+});
+
+test('computeNextTimerDelayMs scales by playbackRate and clamps safely', () => {
+  assert.equal(Core.computeNextTimerDelayMs(10, 15, 1), 5015);
+  assert.equal(Core.computeNextTimerDelayMs(10, 15, 2), 2515);
+  assert.equal(Core.computeNextTimerDelayMs(10, 15, 0.5), 10015);
+  assert.equal(Core.computeNextTimerDelayMs(10, 15, 0), 5015); // fallback to 1x
+  assert.equal(Core.computeNextTimerDelayMs(15, 14, 1), 10); // min clamp
+  assert.equal(Core.computeNextTimerDelayMs(0, 1e9, 1), Core.MAX_TIMER_MS); // max clamp
+  assert.equal(Core.computeNextTimerDelayMs(NaN, 10, 1), null);
 });

@@ -1,28 +1,25 @@
 (function () {
   'use strict';
 
-  const ext = typeof browser !== 'undefined' ? browser : chrome;
   const Core = globalThis.YTBlackoutCore;
-  if (!Core) return;
+  const Storage = globalThis.YTBlackoutStorage;
+  const ext = Storage ? Storage.getExtApi() : null;
+  if (!Core || !Storage || !ext) return;
 
   const OVERLAY_ID = 'yt-blackout-overlay';
-  const SETTINGS_KEY = 'settings';
-  const MAX_TIMER_MS = 2147483647;
+  const VIDEO_EVENTS = ['play', 'pause', 'seeking', 'seeked', 'ratechange', 'loadedmetadata', 'ended'];
 
   let currentVideoId = null;
+  let loadGeneration = 0;
   let videoEl = null;
   let overlayEl = null;
   let mergedIntervals = [];
-  let settings = { enabled: true, muteDuringBlackout: false };
+  let settings = { ...Storage.DEFAULT_SETTINGS };
   let isBlackedOut = false;
   let didWeMute = false;
   let boundaryTimer = null;
   let attachRetryTimer = null;
   let timeUpdateAttached = false;
-
-  function videoStorageKey(videoId) {
-    return `v:${videoId}`;
-  }
 
   function clearTimers() {
     if (boundaryTimer !== null) {
@@ -41,6 +38,13 @@
       if (shortsVideo) return shortsVideo;
     }
     return document.querySelector('video.html5-main-video') || document.querySelector('video');
+  }
+
+  function isAdPlaying(video) {
+    if (!video) return false;
+    const player = video.closest('.html5-video-player');
+    if (!player) return false;
+    return player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting');
   }
 
   function ensureOverlay(video) {
@@ -75,24 +79,36 @@
     overlayEl = null;
   }
 
+  function applyMuteOnEnter() {
+    if (settings.muteDuringBlackout && videoEl && !videoEl.muted) {
+      videoEl.muted = true;
+      didWeMute = true;
+    }
+  }
+
+  function restoreMuteIfOwned() {
+    if (didWeMute) {
+      if (videoEl) videoEl.muted = false;
+      didWeMute = false;
+    }
+  }
+
   function setBlackout(active) {
-    if (active === isBlackedOut) return;
+    const stateChanged = active !== isBlackedOut;
     isBlackedOut = active;
 
     if (active) {
-      const el = ensureOverlay(videoEl);
-      if (el) el.classList.add('yt-blackout-active');
-
-      if (settings.muteDuringBlackout && videoEl && !videoEl.muted) {
-        videoEl.muted = true;
-        didWeMute = true;
+      if (stateChanged || !overlayEl || !overlayEl.isConnected) {
+        const el = ensureOverlay(videoEl);
+        if (el) el.classList.add('yt-blackout-active');
+      }
+      if (stateChanged) {
+        applyMuteOnEnter();
       }
     } else {
       if (overlayEl) overlayEl.classList.remove('yt-blackout-active');
-
-      if (didWeMute && videoEl) {
-        videoEl.muted = false;
-        didWeMute = false;
+      if (stateChanged || didWeMute) {
+        restoreMuteIfOwned();
       }
     }
   }
@@ -115,7 +131,13 @@
       boundaryTimer = null;
     }
 
-    if (!settings.enabled || mergedIntervals.length === 0 || !videoEl) {
+    if (videoEl && !videoEl.isConnected) {
+      detachVideo();
+      attachVideo(3);
+      return;
+    }
+
+    if (!settings.enabled || mergedIntervals.length === 0 || !videoEl || isAdPlaying(videoEl)) {
       setBlackout(false);
       return;
     }
@@ -125,10 +147,10 @@
     setBlackout(isBlackout);
 
     if (!videoEl.paused && !videoEl.ended && nextBoundary !== null) {
-      const rate = videoEl.playbackRate > 0 ? videoEl.playbackRate : 1;
-      const delayMs = ((nextBoundary - now) / rate) * 1000;
-      const clamped = Math.max(10, Math.min(Math.ceil(delayMs) + 15, MAX_TIMER_MS));
-      boundaryTimer = setTimeout(syncBlackout, clamped);
+      const delayMs = Core.computeNextTimerDelayMs(now, nextBoundary, videoEl.playbackRate);
+      if (delayMs !== null) {
+        boundaryTimer = setTimeout(syncBlackout, delayMs);
+      }
     }
   }
 
@@ -136,12 +158,9 @@
     clearTimers();
     setBlackout(false);
     if (videoEl) {
-      videoEl.removeEventListener('play', syncBlackout);
-      videoEl.removeEventListener('pause', syncBlackout);
-      videoEl.removeEventListener('seeked', syncBlackout);
-      videoEl.removeEventListener('ratechange', syncBlackout);
-      videoEl.removeEventListener('loadedmetadata', syncBlackout);
-      videoEl.removeEventListener('ended', syncBlackout);
+      for (let i = 0; i < VIDEO_EVENTS.length; i++) {
+        videoEl.removeEventListener(VIDEO_EVENTS[i], syncBlackout);
+      }
       if (timeUpdateAttached) {
         videoEl.removeEventListener('timeupdate', syncBlackout);
         timeUpdateAttached = false;
@@ -168,18 +187,16 @@
     detachVideo();
     videoEl = found;
 
-    videoEl.addEventListener('play', syncBlackout, { passive: true });
-    videoEl.addEventListener('pause', syncBlackout, { passive: true });
-    videoEl.addEventListener('seeked', syncBlackout, { passive: true });
-    videoEl.addEventListener('ratechange', syncBlackout, { passive: true });
-    videoEl.addEventListener('loadedmetadata', syncBlackout, { passive: true });
-    videoEl.addEventListener('ended', syncBlackout, { passive: true });
+    for (let i = 0; i < VIDEO_EVENTS.length; i++) {
+      videoEl.addEventListener(VIDEO_EVENTS[i], syncBlackout, { passive: true });
+    }
 
     updateTimeUpdateListener();
     syncBlackout();
   }
 
   async function loadCurrentVideoData() {
+    const gen = ++loadGeneration;
     const videoId = Core.extractVideoId(location.href);
     currentVideoId = videoId;
 
@@ -190,18 +207,13 @@
       return;
     }
 
-    const key = videoStorageKey(videoId);
     try {
-      const data = await ext.storage.local.get([SETTINGS_KEY, key]);
-      if (data[SETTINGS_KEY]) {
-        settings = {
-          enabled: data[SETTINGS_KEY].enabled !== false,
-          muteDuringBlackout: Boolean(data[SETTINGS_KEY].muteDuringBlackout)
-        };
-      }
-      const ranges = Array.isArray(data[key]) ? data[key] : [];
-      mergedIntervals = Core.mergeIntervals(ranges);
+      const ctx = await Storage.loadVideoContext(videoId);
+      if (gen !== loadGeneration || currentVideoId !== videoId) return;
+      settings = ctx.settings;
+      mergedIntervals = Core.mergeIntervals(ctx.ranges);
     } catch {
+      if (gen !== loadGeneration) return;
       mergedIntervals = [];
     }
 
@@ -217,26 +229,30 @@
     if (areaName !== 'local') return;
 
     let relevant = false;
-    if (changes[SETTINGS_KEY]) {
-      const next = changes[SETTINGS_KEY].newValue || {};
-      settings = {
-        enabled: next.enabled !== false,
-        muteDuringBlackout: Boolean(next.muteDuringBlackout)
-      };
+    if (changes[Storage.SETTINGS_KEY]) {
+      const prevMute = settings.muteDuringBlackout;
+      settings = Storage.normalizeSettings(changes[Storage.SETTINGS_KEY].newValue);
+      if (isBlackedOut && settings.muteDuringBlackout !== prevMute) {
+        if (settings.muteDuringBlackout) {
+          applyMuteOnEnter();
+        } else {
+          restoreMuteIfOwned();
+        }
+      }
       relevant = true;
     }
 
     if (currentVideoId) {
-      const key = videoStorageKey(currentVideoId);
+      const key = Storage.videoStorageKey(currentVideoId);
       if (changes[key]) {
-        const ranges = Array.isArray(changes[key].newValue) ? changes[key].newValue : [];
+        const ranges = Core.sanitizeRanges(changes[key].newValue);
         mergedIntervals = Core.mergeIntervals(ranges);
         relevant = true;
       }
     }
 
     if (relevant) {
-      if (!videoEl) {
+      if (!videoEl || !videoEl.isConnected) {
         attachVideo(5);
       } else {
         if (mergedIntervals.length === 0) {
@@ -252,12 +268,17 @@
   function onRuntimeMessage(message, _sender, sendResponse) {
     if (!message || typeof message !== 'object') return false;
 
+    const vid = Core.extractVideoId(location.href);
+    // Avoid racing with the active video frame from unrelated hidden YouTube iframes
+    if (!vid && window !== window.top) {
+      return false;
+    }
+
     if (message.type === 'GET_VIDEO_STATE') {
-      const vid = Core.extractVideoId(location.href);
       if (vid !== currentVideoId) {
         loadCurrentVideoData();
       }
-      const v = videoEl || findActiveVideo();
+      const v = (videoEl && videoEl.isConnected ? videoEl : null) || findActiveVideo();
       const titleEl = document.querySelector('h1.ytd-watch-metadata yt-formatted-string, h1.title');
       const title = titleEl ? titleEl.textContent.trim() : document.title.replace(/\s*-\s*YouTube$/, '').trim();
 
@@ -271,7 +292,8 @@
     }
 
     if (message.type === 'SEEK_TO' && typeof message.time === 'number') {
-      const v = videoEl || findActiveVideo();
+      if (!vid) return false;
+      const v = (videoEl && videoEl.isConnected ? videoEl : null) || findActiveVideo();
       if (v && Number.isFinite(message.time) && message.time >= 0) {
         v.currentTime = message.time;
         syncBlackout();
@@ -285,6 +307,11 @@
 
   // YouTube SPA navigation hooks (no heavy MutationObserver)
   window.addEventListener('yt-navigate-finish', loadCurrentVideoData, { passive: true });
+  window.addEventListener('yt-page-data-updated', () => {
+    if (Core.extractVideoId(location.href) !== currentVideoId) {
+      loadCurrentVideoData();
+    }
+  }, { passive: true });
   window.addEventListener('popstate', loadCurrentVideoData, { passive: true });
   window.addEventListener('pagehide', detachVideo, { passive: true });
 

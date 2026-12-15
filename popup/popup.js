@@ -1,9 +1,10 @@
 (function () {
   'use strict';
 
-  const ext = typeof browser !== 'undefined' ? browser : chrome;
   const Core = globalThis.YTBlackoutCore;
-  const SETTINGS_KEY = 'settings';
+  const Storage = globalThis.YTBlackoutStorage;
+  const ext = Storage ? Storage.getExtApi() : null;
+  if (!Core || !Storage || !ext) return;
 
   const els = {
     globalEnabled: document.getElementById('global-enabled'),
@@ -28,10 +29,17 @@
   let activeTabId = null;
   let currentVideoId = null;
   let ranges = [];
-  let settings = { enabled: true, muteDuringBlackout: false };
+  let settings = { ...Storage.DEFAULT_SETTINGS };
+  let clearConfirmTimer = null;
 
-  function storageKey(videoId) {
-    return `v:${videoId}`;
+  function resetClearConfirm() {
+    if (clearConfirmTimer !== null) {
+      clearTimeout(clearConfirmTimer);
+      clearConfirmTimer = null;
+    }
+    els.clearAll.textContent = 'Clear all';
+    els.clearAll.classList.remove('confirming');
+    els.clearAll.dataset.confirming = '';
   }
 
   function showError(msg) {
@@ -45,19 +53,21 @@
   }
 
   async function saveSettings() {
-    await ext.storage.local.set({ [SETTINGS_KEY]: settings });
+    try {
+      await Storage.saveSettings(settings);
+    } catch {
+      showError('Failed to save settings.');
+    }
   }
 
   async function saveRanges() {
     if (!currentVideoId) return;
-    ranges = Core.sortRanges(ranges);
-    const key = storageKey(currentVideoId);
-    if (ranges.length === 0) {
-      await ext.storage.local.remove(key);
-    } else {
-      await ext.storage.local.set({ [key]: ranges });
+    try {
+      ranges = await Storage.saveVideoRanges(currentVideoId, ranges);
+      renderRanges();
+    } catch {
+      showError('Failed to save ranges.');
     }
-    renderRanges();
   }
 
   async function getLiveVideoState() {
@@ -90,10 +100,13 @@
       const li = document.createElement('li');
       li.className = 'range-item' + (item.enabled === false ? ' disabled' : '');
 
+      const rangeLabel = `${Core.formatTimestamp(item.start)} – ${Core.formatTimestamp(item.end)}`;
+
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = item.enabled !== false;
       cb.title = 'Toggle this range';
+      cb.setAttribute('aria-label', `Toggle range ${rangeLabel}`);
       cb.addEventListener('change', () => {
         item.enabled = cb.checked;
         saveRanges();
@@ -106,7 +119,7 @@
       timeBtn.type = 'button';
       timeBtn.className = 'range-time';
       timeBtn.title = 'Jump video to start time';
-      timeBtn.textContent = `${Core.formatTimestamp(item.start)} – ${Core.formatTimestamp(item.end)}`;
+      timeBtn.textContent = rangeLabel;
       timeBtn.addEventListener('click', () => seekTo(item.start));
       main.appendChild(timeBtn);
 
@@ -122,6 +135,7 @@
       delBtn.type = 'button';
       delBtn.className = 'btn-delete';
       delBtn.title = 'Delete range';
+      delBtn.setAttribute('aria-label', `Delete range ${rangeLabel}`);
       delBtn.textContent = '×';
       delBtn.addEventListener('click', () => {
         ranges = ranges.filter((r) => r.id !== item.id);
@@ -140,7 +154,8 @@
   async function fillCurrentTime(inputEl) {
     const state = await getLiveVideoState();
     if (state && typeof state.currentTime === 'number') {
-      inputEl.value = Core.formatTimestamp(Math.floor(state.currentTime));
+      const rounded = Math.round(state.currentTime * 10) / 10;
+      inputEl.value = Core.formatTimestamp(rounded);
       showError('');
     } else {
       showError('Could not read current time. Try refreshing the YouTube tab.');
@@ -161,9 +176,19 @@
   });
 
   els.clearAll.addEventListener('click', () => {
-    ranges = [];
-    saveRanges();
+    if (els.clearAll.dataset.confirming === '1') {
+      resetClearConfirm();
+      ranges = [];
+      saveRanges();
+      return;
+    }
+    els.clearAll.dataset.confirming = '1';
+    els.clearAll.textContent = 'Confirm clear?';
+    els.clearAll.classList.add('confirming');
+    clearConfirmTimer = setTimeout(resetClearConfirm, 3000);
   });
+
+  els.clearAll.addEventListener('blur', resetClearConfirm);
 
   els.addForm.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -189,6 +214,14 @@
     }
 
     const label = els.labelInput.value.trim();
+    const isDuplicate = ranges.some(
+      (r) => r.start === start && r.end === end && (r.label || '') === label
+    );
+    if (isDuplicate) {
+      showError('This exact range is already added.');
+      return;
+    }
+
     ranges.push({
       id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
       start,
@@ -205,49 +238,46 @@
   });
 
   async function init() {
-    const storedSettings = await ext.storage.local.get(SETTINGS_KEY);
-    if (storedSettings[SETTINGS_KEY]) {
-      settings = {
-        enabled: storedSettings[SETTINGS_KEY].enabled !== false,
-        muteDuringBlackout: Boolean(storedSettings[SETTINGS_KEY].muteDuringBlackout)
-      };
-    }
-    els.globalEnabled.checked = settings.enabled;
-    els.muteToggle.checked = settings.muteDuringBlackout;
+    try {
+      settings = await Storage.loadSettings();
+      els.globalEnabled.checked = settings.enabled;
+      els.muteToggle.checked = settings.muteDuringBlackout;
 
-    const tabs = await ext.tabs.query({ active: true, currentWindow: true });
-    const tab = tabs && tabs[0];
-    if (!tab || !tab.url) {
+      const tabs = await ext.tabs.query({ active: true, currentWindow: true });
+      const tab = tabs && tabs[0];
+      if (!tab || !tab.url) {
+        els.notYoutube.classList.remove('hidden');
+        return;
+      }
+
+      activeTabId = tab.id;
+      let videoId = Core.extractVideoId(tab.url);
+      let title = tab.title ? tab.title.replace(/\s*-\s*YouTube$/, '').trim() : '';
+
+      const liveState = await getLiveVideoState();
+      if (liveState && liveState.videoId) {
+        videoId = liveState.videoId;
+        if (liveState.title) title = liveState.title;
+      }
+
+      if (!videoId) {
+        els.notYoutube.classList.remove('hidden');
+        return;
+      }
+
+      currentVideoId = videoId;
+      els.videoTitle.textContent = title || 'YouTube Video';
+      els.videoTitle.title = title || videoId;
+      els.videoId.textContent = `Video ID: ${videoId}`;
+
+      const ctx = await Storage.loadVideoContext(videoId);
+      ranges = ctx.ranges;
+
+      els.videoPanel.classList.remove('hidden');
+      renderRanges();
+    } catch {
       els.notYoutube.classList.remove('hidden');
-      return;
     }
-
-    activeTabId = tab.id;
-    let videoId = Core.extractVideoId(tab.url);
-    let title = tab.title ? tab.title.replace(/\s*-\s*YouTube$/, '').trim() : '';
-
-    const liveState = await getLiveVideoState();
-    if (liveState && liveState.videoId) {
-      videoId = liveState.videoId;
-      if (liveState.title) title = liveState.title;
-    }
-
-    if (!videoId) {
-      els.notYoutube.classList.remove('hidden');
-      return;
-    }
-
-    currentVideoId = videoId;
-    els.videoTitle.textContent = title || 'YouTube Video';
-    els.videoTitle.title = title || videoId;
-    els.videoId.textContent = `Video ID: ${videoId}`;
-
-    const key = storageKey(videoId);
-    const data = await ext.storage.local.get(key);
-    ranges = Core.sortRanges(Array.isArray(data[key]) ? data[key] : []);
-
-    els.videoPanel.classList.remove('hidden');
-    renderRanges();
   }
 
   init();

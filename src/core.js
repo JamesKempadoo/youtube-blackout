@@ -2,9 +2,13 @@
   'use strict';
 
   const MAX_SECONDS = 86400 * 7; // 7 days sanity cap
+  const MAX_LABEL_LENGTH = 60;
+  const MAX_TIMER_MS = 2147483647;
+  const MIN_TIMER_MS = 10;
+  const TIMER_BUFFER_MS = 15;
 
   /**
-   * Parse a timestamp string or number into seconds.
+   * Parse a timestamp string or number into seconds (up to millisecond precision).
    * Supported formats: "90", "90.5", "1:30", "01:30.25", "1:02:03", "1:02:03.5"
    * Returns a non-negative number of seconds or null if invalid.
    */
@@ -52,27 +56,32 @@
   }
 
   /**
-   * Format seconds into "M:SS" or "H:MM:SS" (with optional fractional seconds).
+   * Format seconds into "M:SS" or "H:MM:SS" with up to 3 decimal places when needed.
    */
   function formatTimestamp(seconds) {
     if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) {
       return '0:00';
     }
 
-    const rounded = Math.round(seconds * 100) / 100;
-    const whole = Math.floor(rounded);
-    const frac = Math.round((rounded - whole) * 100);
+    const totalMs = Math.round(seconds * 1000);
+    const whole = Math.floor(totalMs / 1000);
+    const ms = totalMs % 1000;
 
     const hours = Math.floor(whole / 3600);
     const mins = Math.floor((whole % 3600) / 60);
     const secs = whole % 60;
 
-    const secStr = String(secs).padStart(2, '0') + (frac > 0 ? '.' + String(frac).replace(/0+$/, '') : '');
+    const fracStr = ms > 0 ? '.' + String(ms).padStart(3, '0').replace(/0+$/, '') : '';
+    const secStr = String(secs).padStart(2, '0') + fracStr;
 
     if (hours > 0) {
       return `${hours}:${String(mins).padStart(2, '0')}:${secStr}`;
     }
     return `${mins}:${secStr}`;
+  }
+
+  function isValidVideoId(id) {
+    return typeof id === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(id);
   }
 
   /**
@@ -93,6 +102,14 @@
       return isValidVideoId(id) ? id : null;
     }
 
+    if (host === 'youtube-nocookie.com' || host.endsWith('.youtube-nocookie.com')) {
+      const segments = url.pathname.split('/').filter(Boolean);
+      if (segments.length >= 2 && segments[0] === 'embed') {
+        return isValidVideoId(segments[1]) ? segments[1] : null;
+      }
+      return null;
+    }
+
     if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
       if (url.pathname === '/watch') {
         const id = url.searchParams.get('v');
@@ -100,7 +117,10 @@
       }
 
       const segments = url.pathname.split('/').filter(Boolean);
-      if (segments.length >= 2 && (segments[0] === 'shorts' || segments[0] === 'embed' || segments[0] === 'live')) {
+      if (
+        segments.length >= 2 &&
+        (segments[0] === 'shorts' || segments[0] === 'embed' || segments[0] === 'live')
+      ) {
         return isValidVideoId(segments[1]) ? segments[1] : null;
       }
     }
@@ -108,8 +128,34 @@
     return null;
   }
 
-  function isValidVideoId(id) {
-    return typeof id === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(id);
+  /**
+   * Sanitize an array of raw stored ranges, discarding malformed entries.
+   */
+  function sanitizeRanges(raw) {
+    if (!Array.isArray(raw)) return [];
+    const cleaned = [];
+    for (let i = 0; i < raw.length; i++) {
+      const r = raw[i];
+      if (!r || typeof r !== 'object') continue;
+      if (typeof r.start !== 'number' || typeof r.end !== 'number') continue;
+      if (!Number.isFinite(r.start) || !Number.isFinite(r.end)) continue;
+      if (r.start < 0 || r.end <= r.start || r.end > MAX_SECONDS) continue;
+
+      const entry = {
+        id: typeof r.id === 'string' && r.id ? r.id : `r-${i}-${r.start}-${r.end}`,
+        start: Math.round(r.start * 1000) / 1000,
+        end: Math.round(r.end * 1000) / 1000,
+        enabled: r.enabled !== false
+      };
+
+      if (typeof r.label === 'string') {
+        const trimmed = r.label.trim().slice(0, MAX_LABEL_LENGTH);
+        if (trimmed) entry.label = trimmed;
+      }
+
+      cleaned.push(entry);
+    }
+    return sortRanges(cleaned);
   }
 
   /**
@@ -194,13 +240,38 @@
     };
   }
 
+  /**
+   * Compute the setTimeout delay in milliseconds until nextBoundary,
+   * adjusted for playbackRate and clamped to valid 32-bit timer bounds.
+   */
+  function computeNextTimerDelayMs(currentTime, nextBoundary, playbackRate) {
+    if (
+      typeof currentTime !== 'number' ||
+      typeof nextBoundary !== 'number' ||
+      !Number.isFinite(currentTime) ||
+      !Number.isFinite(nextBoundary)
+    ) {
+      return null;
+    }
+    const rate = typeof playbackRate === 'number' && Number.isFinite(playbackRate) && playbackRate > 0
+      ? playbackRate
+      : 1;
+    const deltaMs = ((nextBoundary - currentTime) / rate) * 1000;
+    return Math.max(MIN_TIMER_MS, Math.min(Math.ceil(deltaMs) + TIMER_BUFFER_MS, MAX_TIMER_MS));
+  }
+
   const api = {
+    MAX_SECONDS,
+    MAX_LABEL_LENGTH,
+    MAX_TIMER_MS,
     parseTimestamp,
     formatTimestamp,
     extractVideoId,
+    sanitizeRanges,
     sortRanges,
     mergeIntervals,
-    evaluateState
+    evaluateState,
+    computeNextTimerDelayMs
   };
 
   if (typeof module !== 'undefined' && module.exports) {

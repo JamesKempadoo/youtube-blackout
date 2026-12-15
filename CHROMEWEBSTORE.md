@@ -78,7 +78,7 @@ English
 ## Privacy Policy
 
 **Privacy Policy URL** [REQUIRED]
-*(Host a simple static privacy policy page — e.g., on GitHub Pages — stating that YouTube Blackout collects no personal data, makes no network requests, and stores timestamps locally in browser storage.)*
+`https://<your-username>.github.io/<your-repo>/privacy.html` *(served from `docs/privacy.html` via GitHub Pages)*
 
 ## Distribution
 
@@ -94,10 +94,10 @@ English
 *(Fill in your public support email)*
 
 **Support URL / Email** [RECOMMENDED]
-*(Optional: GitHub Issues URL or support email)*
+`https://<your-username>.github.io/<your-repo>/support.html` *(served from `docs/support.html` via GitHub Pages)*
 
 **Homepage URL** [RECOMMENDED]
-*(Optional: GitHub repository or landing page)*
+`https://<your-username>.github.io/<your-repo>/` *(served from `docs/index.html` via GitHub Pages)*
 
 ## Version History
 

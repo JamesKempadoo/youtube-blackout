@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Support &amp; FAQ — YouTube Blackout</title>
+  <meta name="description" content="Help, keyboard shortcuts, and frequently asked questions for YouTube Blackout." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="./">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>YouTube Blackout</span>
+      </a>
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="./">Overview</a>
+        <a href="support.html" aria-current="page">Support &amp; FAQ</a>
+        <a href="privacy.html">Privacy Policy</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container prose">
+    <h1>Support &amp; FAQ</h1>
+    <p class="meta-date">Quick guide and troubleshooting for Chrome &amp; Firefox</p>
+
+    <h2 id="install">Getting Started</h2>
+    <ol>
+      <li>Install <strong>YouTube Blackout</strong> from the Chrome Web Store or Firefox Add-ons (AMO).</li>
+      <li>Open any YouTube video (watch page, Shorts, live stream, or embedded video).</li>
+      <li>Click the <strong>YouTube Blackout</strong> toolbar icon, enter Start and End times (or click <strong>Now</strong>), and click <strong>Add</strong>.</li>
+      <li>Play the video—the frame turns solid black during your saved ranges while controls remain fully clickable.</li>
+    </ol>
+
+    <h2>Keyboard Shortcuts on YouTube</h2>
+    <ul>
+      <li><kbd>Alt</kbd>+<kbd>B</kbd> — Toggle blackout on or off globally.</li>
+      <li><kbd>Alt</kbd>+<kbd>M</kbd> — Press once to mark the start time, press again at the end time to immediately save the blackout range.</li>
+    </ul>
+
+    <h2>Frequently Asked Questions</h2>
+
+    <h3>Can I paste a list of timestamps at once?</h3>
+    <p>
+      Yes. Click <strong>Bulk paste timestamps</strong> in the popup and paste one range per line (for example, <code>0:15 - 0:30 Flashing lights</code> or <code>1:05 - 1:20 Spoiler</code>). You can also click <strong>Copy</strong> to export a video's ranges as text.
+    </p>
+
+    <h3>How do I back up or transfer my timestamps between Chrome and Firefox?</h3>
+    <p>
+      Click <strong>Saved</strong> in the popup header and use <strong>Export</strong> to download a JSON backup file, then use <strong>Import</strong> in your other browser to restore everything.
+    </p>
+
+    <h3>The overlay isn't appearing on Firefox—what should I check?</h3>
+    <p>
+      In Firefox Manifest V3, site permissions may occasionally need to be enabled manually. Open <code>about:addons</code>, click <strong>YouTube Blackout</strong> → <strong>Permissions</strong>, ensure access to <code>youtube.com</code> is enabled, and refresh your YouTube tab.
+    </p>
+
+    <h3>How do I clear old saved timestamps?</h3>
+    <p>
+      Open <strong>Saved</strong> in the popup. You can delete individual videos, use the two-step <strong>Clear all</strong> button to erase all saved videos at once, or adjust <strong>Auto-delete unused</strong> (30 days, 90 days, 1 year, or Never).
+    </p>
+
+    <h2 id="contact">Contact &amp; Bug Reports</h2>
+    <p>
+      Found a bug or have a feature request? Update this section with your GitHub Issues link or support email before publishing:
+    </p>
+    <ul>
+      <li><strong>GitHub Issues:</strong> <code>https://github.com/&lt;your-username&gt;/&lt;your-repo&gt;/issues</code></li>
+      <li><strong>Email:</strong> <code>your-email@example.com</code></li>
+    </ul>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-row">
+      <span>YouTube Blackout · MIT License</span>
+      <div class="nav-links">
+        <a href="./">Overview</a>
+        <a href="privacy.html">Privacy Policy</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

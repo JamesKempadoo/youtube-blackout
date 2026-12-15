@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>YouTube Blackout</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>YouTube Blackout</h1>
+      </div>
+      <label class="switch" title="Enable or disable blackout">
+        <input type="checkbox" id="global-enabled" checked>
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <div id="not-youtube" class="empty-state hidden">
+      <p>Open a YouTube video tab to add blackout timestamps.</p>
+    </div>
+
+    <main id="video-panel" class="hidden">
+      <div class="video-meta">
+        <span id="video-title" class="video-title" title=""></span>
+        <span id="video-id" class="video-id"></span>
+      </div>
+
+      <form id="add-form" class="add-form" novalidate>
+        <div class="time-row">
+          <div class="field">
+            <label for="start-input">Start</label>
+            <div class="input-with-btn">
+              <input type="text" id="start-input" placeholder="0:30" autocomplete="off" required>
+              <button type="button" id="start-now-btn" class="mini-btn" title="Use current video time">Now</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="end-input">End</label>
+            <div class="input-with-btn">
+              <input type="text" id="end-input" placeholder="0:45" autocomplete="off" required>
+              <button type="button" id="end-now-btn" class="mini-btn" title="Use current video time">Now</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="label-row">
+          <input type="text" id="label-input" placeholder="Optional note (e.g. flashing lights)" maxlength="60" autocomplete="off">
+          <button type="submit" class="primary-btn">Add</button>
+        </div>
+
+        <p id="form-error" class="error-msg hidden" role="alert"></p>
+      </form>
+
+      <section class="ranges-section">
+        <div class="ranges-header">
+          <span id="ranges-count" class="ranges-count">0 ranges</span>
+          <button type="button" id="clear-all-btn" class="link-btn hidden">Clear all</button>
+        </div>
+        <ul id="ranges-list" class="ranges-list"></ul>
+        <p id="ranges-empty" class="ranges-empty">No blackout ranges for this video yet.</p>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <label class="mute-option">
+        <input type="checkbox" id="mute-toggle">
+        <span>Also mute audio during blackout</span>
+      </label>
+    </footer>
+  </div>
+
+  <script src="../src/core.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

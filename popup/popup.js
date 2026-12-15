@@ -5,41 +5,43 @@
   const Core = globalThis.YTBlackoutCore;
   const SETTINGS_KEY = 'settings';
 
-  const elGlobalEnabled = document.getElementById('global-enabled');
-  const elMuteToggle = document.getElementById('mute-toggle');
-  const elNotYoutube = document.getElementById('not-youtube');
-  const elVideoPanel = document.getElementById('video-panel');
-  const elVideoTitle = document.getElementById('video-title');
-  const elVideoId = document.getElementById('video-id');
-  const elForm = document.getElementById('add-form');
-  const elStartInput = document.getElementById('start-input');
-  const elEndInput = document.getElementById('end-input');
-  const elLabelInput = document.getElementById('label-input');
-  const elStartNowBtn = document.getElementById('start-now-btn');
-  const elEndNowBtn = document.getElementById('end-now-btn');
-  const elFormError = document.getElementById('form-error');
-  const elRangesCount = document.getElementById('ranges-count');
-  const elClearAllBtn = document.getElementById('clear-all-btn');
-  const elRangesList = document.getElementById('ranges-list');
-  const elRangesEmpty = document.getElementById('ranges-empty');
+  const els = {
+    globalEnabled: document.getElementById('global-enabled'),
+    notYoutube: document.getElementById('not-youtube'),
+    videoPanel: document.getElementById('video-panel'),
+    videoTitle: document.getElementById('video-title'),
+    videoId: document.getElementById('video-id'),
+    addForm: document.getElementById('add-form'),
+    startInput: document.getElementById('start-input'),
+    endInput: document.getElementById('end-input'),
+    startNow: document.getElementById('start-now'),
+    endNow: document.getElementById('end-now'),
+    labelInput: document.getElementById('label-input'),
+    formError: document.getElementById('form-error'),
+    rangeCount: document.getElementById('range-count'),
+    clearAll: document.getElementById('clear-all'),
+    rangeList: document.getElementById('range-list'),
+    noRanges: document.getElementById('no-ranges'),
+    muteToggle: document.getElementById('mute-toggle')
+  };
 
   let activeTabId = null;
   let currentVideoId = null;
   let ranges = [];
   let settings = { enabled: true, muteDuringBlackout: false };
 
-  function videoStorageKey(videoId) {
+  function storageKey(videoId) {
     return `v:${videoId}`;
   }
 
   function showError(msg) {
     if (!msg) {
-      elFormError.textContent = '';
-      elFormError.classList.add('hidden');
-      return;
+      els.formError.textContent = '';
+      els.formError.classList.add('hidden');
+    } else {
+      els.formError.textContent = msg;
+      els.formError.classList.remove('hidden');
     }
-    elFormError.textContent = msg;
-    elFormError.classList.remove('hidden');
   }
 
   async function saveSettings() {
@@ -48,160 +50,158 @@
 
   async function saveRanges() {
     if (!currentVideoId) return;
-    const key = videoStorageKey(currentVideoId);
+    ranges = Core.sortRanges(ranges);
+    const key = storageKey(currentVideoId);
     if (ranges.length === 0) {
       await ext.storage.local.remove(key);
     } else {
-      await ext.storage.local.set({ [key]: Core.sortRanges(ranges) });
+      await ext.storage.local.set({ [key]: ranges });
     }
+    renderRanges();
   }
 
-  async function getVideoStateFromTab(tabId) {
+  async function getLiveVideoState() {
+    if (activeTabId === null) return null;
     try {
-      return await ext.tabs.sendMessage(tabId, { type: 'GET_VIDEO_STATE' });
+      return await ext.tabs.sendMessage(activeTabId, { type: 'GET_VIDEO_STATE' });
     } catch {
       return null;
     }
   }
 
+  async function seekTo(time) {
+    if (activeTabId === null) return;
+    try {
+      await ext.tabs.sendMessage(activeTabId, { type: 'SEEK_TO', time });
+    } catch {
+      // Content script may not be ready; ignore safely
+    }
+  }
+
   function renderRanges() {
-    const sorted = Core.sortRanges(ranges);
-    ranges = sorted;
+    els.rangeList.textContent = '';
+    const count = ranges.length;
+    els.rangeCount.textContent = count === 1 ? '1 range' : `${count} ranges`;
+    els.clearAll.classList.toggle('hidden', count === 0);
+    els.noRanges.classList.toggle('hidden', count > 0);
 
-    const count = sorted.length;
-    elRangesCount.textContent = count === 1 ? '1 range' : `${count} ranges`;
-    elClearAllBtn.classList.toggle('hidden', count === 0);
-    elRangesEmpty.classList.toggle('hidden', count > 0);
-
-    elRangesList.textContent = '';
-    const fragment = document.createDocumentFragment();
-
-    for (const item of sorted) {
+    const frag = document.createDocumentFragment();
+    for (const item of ranges) {
       const li = document.createElement('li');
-      li.className = item.enabled === false ? 'range-item disabled' : 'range-item';
+      li.className = 'range-item' + (item.enabled === false ? ' disabled' : '');
 
-      const checkbox = document.createElement('input');
-      checkbox.type = 'checkbox';
-      checkbox.checked = item.enabled !== false;
-      checkbox.title = 'Toggle this range';
-      checkbox.addEventListener('change', async () => {
-        item.enabled = checkbox.checked;
-        await saveRanges();
-        renderRanges();
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = item.enabled !== false;
+      cb.title = 'Toggle this range';
+      cb.addEventListener('change', () => {
+        item.enabled = cb.checked;
+        saveRanges();
       });
 
-      const info = document.createElement('div');
-      info.className = 'range-info';
+      const main = document.createElement('div');
+      main.className = 'range-main';
 
       const timeBtn = document.createElement('button');
       timeBtn.type = 'button';
-      timeBtn.className = 'range-time-btn';
+      timeBtn.className = 'range-time';
       timeBtn.title = 'Jump video to start time';
-      timeBtn.textContent = `${Core.formatTimestamp(item.start)} \u2192 ${Core.formatTimestamp(item.end)}`;
-      timeBtn.addEventListener('click', () => {
-        if (activeTabId !== null) {
-          ext.tabs.sendMessage(activeTabId, { type: 'SEEK_TO', time: item.start }).catch(() => {});
-        }
-      });
-      info.appendChild(timeBtn);
+      timeBtn.textContent = `${Core.formatTimestamp(item.start)} – ${Core.formatTimestamp(item.end)}`;
+      timeBtn.addEventListener('click', () => seekTo(item.start));
+      main.appendChild(timeBtn);
 
       if (item.label) {
-        const lbl = document.createElement('span');
+        const lbl = document.createElement('div');
         lbl.className = 'range-label';
         lbl.textContent = item.label;
         lbl.title = item.label;
-        info.appendChild(lbl);
+        main.appendChild(lbl);
       }
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
-      delBtn.className = 'delete-btn';
-      delBtn.title = 'Remove range';
-      delBtn.textContent = '\u00d7';
-      delBtn.addEventListener('click', async () => {
+      delBtn.className = 'btn-delete';
+      delBtn.title = 'Delete range';
+      delBtn.textContent = '×';
+      delBtn.addEventListener('click', () => {
         ranges = ranges.filter((r) => r.id !== item.id);
-        await saveRanges();
-        renderRanges();
+        saveRanges();
       });
 
-      li.appendChild(checkbox);
-      li.appendChild(info);
+      li.appendChild(cb);
+      li.appendChild(main);
       li.appendChild(delBtn);
-      fragment.appendChild(li);
+      frag.appendChild(li);
     }
 
-    elRangesList.appendChild(fragment);
+    els.rangeList.appendChild(frag);
   }
 
-  async function fillCurrentTime(targetInput) {
-    if (activeTabId === null) return;
-    const state = await getVideoStateFromTab(activeTabId);
+  async function fillCurrentTime(inputEl) {
+    const state = await getLiveVideoState();
     if (state && typeof state.currentTime === 'number') {
-      targetInput.value = Core.formatTimestamp(Math.floor(state.currentTime));
+      inputEl.value = Core.formatTimestamp(Math.floor(state.currentTime));
       showError('');
+    } else {
+      showError('Could not read current time. Try refreshing the YouTube tab.');
     }
   }
 
-  elStartNowBtn.addEventListener('click', () => fillCurrentTime(elStartInput));
-  elEndNowBtn.addEventListener('click', () => fillCurrentTime(elEndInput));
+  els.startNow.addEventListener('click', () => fillCurrentTime(els.startInput));
+  els.endNow.addEventListener('click', () => fillCurrentTime(els.endInput));
 
-  elGlobalEnabled.addEventListener('change', async () => {
-    settings.enabled = elGlobalEnabled.checked;
-    await saveSettings();
+  els.globalEnabled.addEventListener('change', () => {
+    settings.enabled = els.globalEnabled.checked;
+    saveSettings();
   });
 
-  elMuteToggle.addEventListener('change', async () => {
-    settings.muteDuringBlackout = elMuteToggle.checked;
-    await saveSettings();
+  els.muteToggle.addEventListener('change', () => {
+    settings.muteDuringBlackout = els.muteToggle.checked;
+    saveSettings();
   });
 
-  elClearAllBtn.addEventListener('click', async () => {
+  els.clearAll.addEventListener('click', () => {
     ranges = [];
-    await saveRanges();
-    renderRanges();
+    saveRanges();
   });
 
-  elForm.addEventListener('submit', async (e) => {
+  els.addForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     showError('');
 
-    const start = Core.parseTimestamp(elStartInput.value);
-    const end = Core.parseTimestamp(elEndInput.value);
+    const start = Core.parseTimestamp(els.startInput.value);
+    const end = Core.parseTimestamp(els.endInput.value);
 
     if (start === null) {
-      showError('Invalid start time. Use seconds, M:SS, or H:MM:SS.');
-      elStartInput.focus();
+      showError('Enter a valid start time (e.g. 1:15 or 75).');
+      els.startInput.focus();
       return;
     }
-
     if (end === null) {
-      showError('Invalid end time. Use seconds, M:SS, or H:MM:SS.');
-      elEndInput.focus();
+      showError('Enter a valid end time (e.g. 1:30 or 90).');
+      els.endInput.focus();
       return;
     }
-
     if (end <= start) {
       showError('End time must be after start time.');
-      elEndInput.focus();
+      els.endInput.focus();
       return;
     }
 
-    const label = elLabelInput.value.trim();
+    const label = els.labelInput.value.trim();
     ranges.push({
       id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
       start,
       end,
-      label,
+      label: label || undefined,
       enabled: true
     });
 
+    els.startInput.value = '';
+    els.endInput.value = '';
+    els.labelInput.value = '';
     await saveRanges();
-    renderRanges();
-
-    elStartInput.value = '';
-    elEndInput.value = '';
-    elLabelInput.value = '';
-    elStartInput.focus();
+    els.startInput.focus();
   });
 
   async function init() {
@@ -212,42 +212,41 @@
         muteDuringBlackout: Boolean(storedSettings[SETTINGS_KEY].muteDuringBlackout)
       };
     }
-    elGlobalEnabled.checked = settings.enabled;
-    elMuteToggle.checked = settings.muteDuringBlackout;
+    els.globalEnabled.checked = settings.enabled;
+    els.muteToggle.checked = settings.muteDuringBlackout;
 
     const tabs = await ext.tabs.query({ active: true, currentWindow: true });
     const tab = tabs && tabs[0];
     if (!tab || !tab.url) {
-      elNotYoutube.classList.remove('hidden');
+      els.notYoutube.classList.remove('hidden');
       return;
     }
 
     activeTabId = tab.id;
     let videoId = Core.extractVideoId(tab.url);
-    let title = (tab.title || '').replace(/\s*-\s*YouTube$/, '').trim();
+    let title = tab.title ? tab.title.replace(/\s*-\s*YouTube$/, '').trim() : '';
 
-    if (videoId) {
-      const state = await getVideoStateFromTab(activeTabId);
-      if (state) {
-        if (state.videoId) videoId = state.videoId;
-        if (state.title) title = state.title;
-      }
+    const liveState = await getLiveVideoState();
+    if (liveState && liveState.videoId) {
+      videoId = liveState.videoId;
+      if (liveState.title) title = liveState.title;
     }
 
     if (!videoId) {
-      elNotYoutube.classList.remove('hidden');
+      els.notYoutube.classList.remove('hidden');
       return;
     }
 
     currentVideoId = videoId;
-    elVideoTitle.textContent = title || 'YouTube Video';
-    elVideoTitle.title = title || '';
-    elVideoId.textContent = videoId;
-    elVideoPanel.classList.remove('hidden');
+    els.videoTitle.textContent = title || 'YouTube Video';
+    els.videoTitle.title = title || videoId;
+    els.videoId.textContent = `Video ID: ${videoId}`;
 
-    const key = videoStorageKey(videoId);
-    const stored = await ext.storage.local.get(key);
-    ranges = Array.isArray(stored[key]) ? stored[key] : [];
+    const key = storageKey(videoId);
+    const data = await ext.storage.local.get(key);
+    ranges = Core.sortRanges(Array.isArray(data[key]) ? data[key] : []);
+
+    els.videoPanel.classList.remove('hidden');
     renderRanges();
   }
 

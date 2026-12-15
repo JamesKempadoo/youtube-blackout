@@ -31,9 +31,21 @@ function createMockBrowserStorage() {
 }
 
 test('normalizeSettings applies defaults safely', () => {
-  assert.deepEqual(Storage.normalizeSettings(null), { enabled: true, muteDuringBlackout: false });
-  assert.deepEqual(Storage.normalizeSettings({ enabled: false }), { enabled: false, muteDuringBlackout: false });
-  assert.deepEqual(Storage.normalizeSettings({ muteDuringBlackout: 1 }), { enabled: true, muteDuringBlackout: true });
+  assert.deepEqual(Storage.normalizeSettings(null), {
+    enabled: true,
+    muteDuringBlackout: false,
+    showTimelineMarkers: true
+  });
+  assert.deepEqual(Storage.normalizeSettings({ enabled: false, showTimelineMarkers: false }), {
+    enabled: false,
+    muteDuringBlackout: false,
+    showTimelineMarkers: false
+  });
+  assert.deepEqual(Storage.normalizeSettings({ muteDuringBlackout: 1 }), {
+    enabled: true,
+    muteDuringBlackout: true,
+    showTimelineMarkers: true
+  });
 });
 
 test('saveVideoRanges and loadVideoContext round-trip and clean up empty keys', async () => {
@@ -54,7 +66,11 @@ test('saveVideoRanges and loadVideoContext round-trip and clean up empty keys', 
     assert.equal(saved[0].label, 'flash');
 
     const ctx = await Storage.loadVideoContext('dQw4w9WgXcQ');
-    assert.deepEqual(ctx.settings, { enabled: true, muteDuringBlackout: true });
+    assert.deepEqual(ctx.settings, {
+      enabled: true,
+      muteDuringBlackout: true,
+      showTimelineMarkers: true
+    });
     assert.equal(ctx.ranges.length, 2);
 
     // Clearing all ranges removes the per-video storage key cleanly

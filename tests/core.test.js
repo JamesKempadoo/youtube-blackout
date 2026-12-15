@@ -122,3 +122,41 @@ test('computeNextTimerDelayMs scales by playbackRate and clamps safely', () => {
   assert.equal(Core.computeNextTimerDelayMs(0, 1e9, 1), Core.MAX_TIMER_MS); // max clamp
   assert.equal(Core.computeNextTimerDelayMs(NaN, 10, 1), null);
 });
+
+test('parseBulkRanges parses multiple formats and reports bad lines', () => {
+  const input = [
+    '# comment line',
+    '0:15 - 0:30 Flashing lights',
+    '1:05-1:20',
+    '2:00 to 2:15 Spoiler',
+    '10, 25',
+    'bad line here',
+    '1:30 - 1:10 inverted'
+  ].join('\n');
+
+  const res = Core.parseBulkRanges(input);
+  assert.equal(res.ranges.length, 4);
+  assert.deepEqual(res.ranges[0], { start: 15, end: 30, label: 'Flashing lights' });
+  assert.deepEqual(res.ranges[1], { start: 65, end: 80 });
+  assert.deepEqual(res.ranges[2], { start: 120, end: 135, label: 'Spoiler' });
+  assert.deepEqual(res.ranges[3], { start: 10, end: 25 });
+  assert.equal(res.errors.length, 2);
+  assert.equal(res.errors[0].line, 6);
+  assert.equal(res.errors[1].line, 7);
+});
+
+test('formatRangesAsText round-trips cleanly with parseBulkRanges', () => {
+  const original = [
+    { start: 65, end: 80 },
+    { start: 15, end: 30, label: 'Flashing lights' }
+  ];
+  const text = Core.formatRangesAsText(original);
+  assert.equal(text, '0:15 - 0:30 Flashing lights\n1:05 - 1:20');
+
+  const reparsed = Core.parseBulkRanges(text);
+  assert.equal(reparsed.errors.length, 0);
+  assert.deepEqual(reparsed.ranges, [
+    { start: 15, end: 30, label: 'Flashing lights' },
+    { start: 65, end: 80 }
+  ]);
+});

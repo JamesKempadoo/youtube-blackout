@@ -6,7 +6,8 @@
 
   const DEFAULT_SETTINGS = Object.freeze({
     enabled: true,
-    muteDuringBlackout: false
+    muteDuringBlackout: false,
+    showTimelineMarkers: true
   });
 
   function getExtApi() {
@@ -25,7 +26,8 @@
     }
     return {
       enabled: raw.enabled !== false,
-      muteDuringBlackout: Boolean(raw.muteDuringBlackout)
+      muteDuringBlackout: Boolean(raw.muteDuringBlackout),
+      showTimelineMarkers: raw.showTimelineMarkers !== false
     };
   }
 

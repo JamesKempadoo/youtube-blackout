@@ -7,12 +7,15 @@
   if (!Core || !Storage || !ext) return;
 
   const OVERLAY_ID = 'yt-blackout-overlay';
-  const VIDEO_EVENTS = ['play', 'pause', 'seeking', 'seeked', 'ratechange', 'loadedmetadata', 'ended'];
+  const MARKERS_ID = 'yt-blackout-markers';
+  const VIDEO_EVENTS = ['play', 'pause', 'seeking', 'seeked', 'ratechange', 'loadedmetadata', 'durationchange', 'ended'];
 
   let currentVideoId = null;
   let loadGeneration = 0;
   let videoEl = null;
   let overlayEl = null;
+  let markersEl = null;
+  let lastMarkerSignature = '';
   let mergedIntervals = [];
   let settings = { ...Storage.DEFAULT_SETTINGS };
   let isBlackedOut = false;
@@ -79,6 +82,77 @@
     overlayEl = null;
   }
 
+  function removeMarkers() {
+    if (markersEl && markersEl.parentElement) {
+      markersEl.remove();
+    }
+    markersEl = null;
+    lastMarkerSignature = '';
+  }
+
+  function renderTimelineMarkers() {
+    if (
+      !settings.enabled ||
+      !settings.showTimelineMarkers ||
+      mergedIntervals.length === 0 ||
+      !videoEl ||
+      !videoEl.isConnected ||
+      isAdPlaying(videoEl)
+    ) {
+      removeMarkers();
+      return;
+    }
+
+    const duration = videoEl.duration;
+    if (!Number.isFinite(duration) || duration <= 0) {
+      removeMarkers();
+      return;
+    }
+
+    const player = videoEl.closest('.html5-video-player');
+    const progressList = player ? player.querySelector('.ytp-progress-list') : null;
+    if (!progressList) {
+      removeMarkers();
+      return;
+    }
+
+    const sig = `${Math.round(duration * 10)}|${mergedIntervals.length}|${mergedIntervals[0][0]}|${mergedIntervals[mergedIntervals.length - 1][1]}`;
+    if (markersEl && markersEl.parentElement === progressList && sig === lastMarkerSignature) {
+      return;
+    }
+
+    if (markersEl && markersEl.parentElement !== progressList) {
+      markersEl.remove();
+      markersEl = null;
+    }
+
+    if (!markersEl) {
+      markersEl = progressList.querySelector(`#${MARKERS_ID}`) || document.createElement('div');
+      markersEl.id = MARKERS_ID;
+      markersEl.setAttribute('aria-hidden', 'true');
+      if (!markersEl.parentElement) {
+        progressList.appendChild(markersEl);
+      }
+    }
+
+    markersEl.textContent = '';
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < mergedIntervals.length; i++) {
+      const start = Math.max(0, Math.min(mergedIntervals[i][0], duration));
+      const end = Math.max(start, Math.min(mergedIntervals[i][1], duration));
+      if (end <= start) continue;
+
+      const bar = document.createElement('div');
+      bar.className = 'yt-blackout-marker';
+      bar.style.left = `${(start / duration) * 100}%`;
+      bar.style.width = `${Math.max(((end - start) / duration) * 100, 0.25)}%`;
+      frag.appendChild(bar);
+    }
+
+    markersEl.appendChild(frag);
+    lastMarkerSignature = sig;
+  }
+
   function applyMuteOnEnter() {
     if (settings.muteDuringBlackout && videoEl && !videoEl.muted) {
       videoEl.muted = true;
@@ -139,9 +213,11 @@
 
     if (!settings.enabled || mergedIntervals.length === 0 || !videoEl || isAdPlaying(videoEl)) {
       setBlackout(false);
+      removeMarkers();
       return;
     }
 
+    renderTimelineMarkers();
     const now = videoEl.currentTime;
     const { isBlackout, nextBoundary } = Core.evaluateState(mergedIntervals, now);
     setBlackout(isBlackout);
@@ -157,6 +233,7 @@
   function detachVideo() {
     clearTimers();
     setBlackout(false);
+    removeMarkers();
     if (videoEl) {
       for (let i = 0; i < VIDEO_EVENTS.length; i++) {
         videoEl.removeEventListener(VIDEO_EVENTS[i], syncBlackout);
@@ -247,6 +324,7 @@
       if (changes[key]) {
         const ranges = Core.sanitizeRanges(changes[key].newValue);
         mergedIntervals = Core.mergeIntervals(ranges);
+        lastMarkerSignature = '';
         relevant = true;
       }
     }
@@ -305,6 +383,24 @@
     return false;
   }
 
+  function isEditableTarget(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+  }
+
+  function onKeyDown(e) {
+    if (!currentVideoId || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key !== 'b' && e.key !== 'B') return;
+    if (isEditableTarget(e.target)) return;
+
+    e.preventDefault();
+    settings = { ...settings, enabled: !settings.enabled };
+    Storage.saveSettings(settings).catch(() => {});
+    updateTimeUpdateListener();
+    syncBlackout();
+  }
+
   // YouTube SPA navigation hooks (no heavy MutationObserver)
   window.addEventListener('yt-navigate-finish', loadCurrentVideoData, { passive: true });
   window.addEventListener('yt-page-data-updated', () => {
@@ -314,6 +410,7 @@
   }, { passive: true });
   window.addEventListener('popstate', loadCurrentVideoData, { passive: true });
   window.addEventListener('pagehide', detachVideo, { passive: true });
+  window.addEventListener('keydown', onKeyDown);
 
   ext.storage.onChanged.addListener(onStorageChanged);
   ext.runtime.onMessage.addListener(onRuntimeMessage);

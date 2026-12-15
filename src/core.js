@@ -260,6 +260,66 @@
     return Math.max(MIN_TIMER_MS, Math.min(Math.ceil(deltaMs) + TIMER_BUFFER_MS, MAX_TIMER_MS));
   }
 
+  /**
+   * Parse multi-line text into blackout ranges.
+   * Accepts lines like:
+   *   "0:15 - 0:30 Flashing lights"
+   *   "1:05-1:20"
+   *   "2:00 to 2:15 Spoiler"
+   *   "10, 25"
+   * Returns { ranges: Array<{start, end, label?}>, errors: Array<{line, text, reason}> }.
+   */
+  function parseBulkRanges(text) {
+    if (typeof text !== 'string') return { ranges: [], errors: [] };
+
+    const lines = text.split(/\r?\n/);
+    const ranges = [];
+    const errors = [];
+    const linePattern = /^\s*([0-9:.]+)\s*(?:-|–|—|,|\bto\b)\s*([0-9:.]+)(?:\s+(.*))?$/i;
+
+    for (let i = 0; i < lines.length; i++) {
+      const raw = lines[i].trim();
+      if (!raw || raw.startsWith('#')) continue;
+
+      const match = raw.match(linePattern);
+      if (!match) {
+        errors.push({ line: i + 1, text: raw, reason: 'Invalid format (use "start - end [note]")' });
+        continue;
+      }
+
+      const start = parseTimestamp(match[1]);
+      const end = parseTimestamp(match[2]);
+      if (start === null || end === null) {
+        errors.push({ line: i + 1, text: raw, reason: 'Invalid timestamp' });
+        continue;
+      }
+      if (end <= start) {
+        errors.push({ line: i + 1, text: raw, reason: 'End time must be after start time' });
+        continue;
+      }
+
+      const entry = { start, end };
+      const note = match[3] ? match[3].trim().slice(0, MAX_LABEL_LENGTH) : '';
+      if (note) entry.label = note;
+      ranges.push(entry);
+    }
+
+    return { ranges, errors };
+  }
+
+  /**
+   * Format ranges as human-readable lines compatible with parseBulkRanges.
+   */
+  function formatRangesAsText(ranges) {
+    if (!Array.isArray(ranges) || ranges.length === 0) return '';
+    return sortRanges(ranges)
+      .map((r) => {
+        const base = `${formatTimestamp(r.start)} - ${formatTimestamp(r.end)}`;
+        return r.label ? `${base} ${r.label}` : base;
+      })
+      .join('\n');
+  }
+
   const api = {
     MAX_SECONDS,
     MAX_LABEL_LENGTH,
@@ -271,7 +331,9 @@
     sortRanges,
     mergeIntervals,
     evaluateState,
-    computeNextTimerDelayMs
+    computeNextTimerDelayMs,
+    parseBulkRanges,
+    formatRangesAsText
   };
 
   if (typeof module !== 'undefined' && module.exports) {

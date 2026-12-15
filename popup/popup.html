@@ -13,7 +13,7 @@
         <span class="dot" aria-hidden="true"></span>
         <h1>YouTube Blackout</h1>
       </div>
-      <label class="switch" title="Enable or disable blackout globally">
+      <label class="switch" title="Enable or disable blackout globally (Alt+B on YouTube)">
         <input type="checkbox" id="global-enabled" aria-label="Enable or disable blackout globally" checked />
         <span class="slider"></span>
       </label>
@@ -49,15 +49,35 @@
 
         <div class="label-row">
           <input id="label-input" type="text" maxlength="60" placeholder="Optional note (e.g. flashing lights)" autocomplete="off" />
-          <button type="submit" class="btn-primary">Add</button>
+          <button type="button" id="cancel-edit" class="btn-ghost hidden">Cancel</button>
+          <button type="submit" id="submit-btn" class="btn-primary">Add</button>
         </div>
         <div id="form-error" class="error hidden" role="alert"></div>
       </form>
 
+      <div class="bulk-bar">
+        <button type="button" id="bulk-toggle" class="btn-link">Bulk paste timestamps</button>
+      </div>
+
+      <div id="bulk-panel" class="bulk-panel hidden">
+        <textarea
+          id="bulk-input"
+          rows="4"
+          placeholder="One range per line, e.g.&#10;0:15 - 0:30 Flashing lights&#10;1:05 - 1:20 Spoiler"
+        ></textarea>
+        <div class="bulk-actions">
+          <span id="bulk-status" class="bulk-status"></span>
+          <button type="button" id="bulk-import" class="btn-primary">Import</button>
+        </div>
+      </div>
+
       <section class="ranges-section">
         <div class="section-header">
           <span id="range-count">0 ranges</span>
-          <button type="button" id="clear-all" class="btn-link hidden">Clear all</button>
+          <div class="section-actions">
+            <button type="button" id="copy-all" class="btn-link hidden" title="Copy all ranges as text">Copy</button>
+            <button type="button" id="clear-all" class="btn-link hidden">Clear all</button>
+          </div>
         </div>
         <ul id="range-list" class="range-list"></ul>
         <p id="no-ranges" class="muted-note">No blackout ranges for this video yet.</p>
@@ -68,6 +88,11 @@
           <input type="checkbox" id="mute-toggle" />
           <span>Mute audio during blackout</span>
         </label>
+        <label class="checkbox-label">
+          <input type="checkbox" id="markers-toggle" checked />
+          <span>Show markers on progress bar</span>
+        </label>
+        <div class="shortcut-hint">Tip: Press <kbd>Alt</kbd>+<kbd>B</kbd> on YouTube to toggle blackout</div>
       </footer>
     </main>
   </div>

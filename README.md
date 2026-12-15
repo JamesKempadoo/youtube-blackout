@@ -5,6 +5,9 @@ A lightweight Chrome and Firefox (Manifest V3) extension that blacks out a YouTu
 ## Features
 
 - **Unlimited timestamp ranges per video** — supports `SS`, `MM:SS`, `HH:MM:SS`, and decimal seconds (e.g. `1:23.5`).
+- **Inline editing & Bulk Paste / Copy** — edit existing ranges in place, paste dozens of timestamp ranges at once (`0:15 - 0:30 Flashing lights`), or copy your list as plain text to share or back up.
+- **Progress bar markers** — optionally highlights blackout periods directly on YouTube's timeline scrubber.
+- **Quick keyboard toggle** — press `Alt+B` on YouTube to toggle blackout on/off without opening the popup.
 - **One-click "Now" buttons** — grab the video's current playback timestamp directly into Start or End.
 - **Click to seek** — click any saved range in the popup to jump straight to its start time.
 - **Non-intrusive overlay** — covers only the video frame (`pointer-events: none`) so YouTube's controls, scrubber, and keyboard shortcuts keep working.

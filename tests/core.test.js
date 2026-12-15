@@ -177,3 +177,9 @@ test('formatRangesAsText round-trips cleanly with parseBulkRanges', () => {
     { start: 65, end: 80 }
   ]);
 });
+
+test('computeTotalDuration sums merged interval spans cleanly', () => {
+  assert.equal(Core.computeTotalDuration([]), 0);
+  assert.equal(Core.computeTotalDuration(null), 0);
+  assert.equal(Core.computeTotalDuration([[10, 25], [60, 75.5]]), 30.5);
+});

@@ -80,8 +80,14 @@
     return `${mins}:${secStr}`;
   }
 
+  const RESERVED_IDS = new Set(['__proto__', 'constructor', 'prototype']);
+
   function isValidVideoId(id) {
-    return typeof id === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(id);
+    return typeof id === 'string' && !RESERVED_IDS.has(id) && /^[A-Za-z0-9_-]{6,20}$/.test(id);
+  }
+
+  function createRangeId() {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
   }
 
   /**
@@ -351,18 +357,34 @@
     return visual;
   }
 
+  /**
+   * Compute total merged blackout duration in seconds.
+   */
+  function computeTotalDuration(mergedIntervals) {
+    if (!Array.isArray(mergedIntervals) || mergedIntervals.length === 0) return 0;
+    let total = 0;
+    for (let i = 0; i < mergedIntervals.length; i++) {
+      const span = mergedIntervals[i][1] - mergedIntervals[i][0];
+      if (Number.isFinite(span) && span > 0) total += span;
+    }
+    return Math.round(total * 1000) / 1000;
+  }
+
   const api = {
     MAX_SECONDS,
     MAX_LABEL_LENGTH,
     MAX_TIMER_MS,
     parseTimestamp,
     formatTimestamp,
+    isValidVideoId,
+    createRangeId,
     extractVideoId,
     sanitizeRanges,
     sortRanges,
     mergeIntervals,
     evaluateState,
     computeNextTimerDelayMs,
+    computeTotalDuration,
     parseBulkRanges,
     formatRangesAsText,
     buildVisualMarkers

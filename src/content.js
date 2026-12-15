@@ -8,8 +8,9 @@
 
   const OVERLAY_ID = 'yt-blackout-overlay';
   const MARKERS_ID = 'yt-blackout-markers';
+  const TOAST_ID = 'yt-blackout-toast';
   const MAX_RENDERED_MARKERS = 250;
-  const VIDEO_EVENTS = ['play', 'pause', 'seeking', 'seeked', 'ratechange', 'loadedmetadata', 'durationchange', 'ended'];
+  const VIDEO_EVENTS = ['play', 'playing', 'pause', 'seeking', 'seeked', 'ratechange', 'loadedmetadata', 'durationchange', 'ended'];
 
   let currentVideoId = null;
   let loadGeneration = 0;
@@ -17,6 +18,9 @@
   let videoEl = null;
   let overlayEl = null;
   let markersEl = null;
+  let toastEl = null;
+  let toastTimer = null;
+  let quickMarkStart = null;
   let lastMarkerSignature = '';
   let mergedIntervals = [];
   let settings = { ...Storage.DEFAULT_SETTINGS };
@@ -26,7 +30,7 @@
   let attachRetryTimer = null;
   let timeUpdateAttached = false;
 
-  function clearTimers() {
+  function clearPlaybackTimers() {
     if (boundaryTimer !== null) {
       clearTimeout(boundaryTimer);
       boundaryTimer = null;
@@ -37,12 +41,80 @@
     }
   }
 
+  function removeToast() {
+    if (toastTimer !== null) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    if (toastEl && toastEl.parentElement) {
+      toastEl.remove();
+    }
+    toastEl = null;
+  }
+
+  function getVideoTitle() {
+    const titleEl = document.querySelector('h1.ytd-watch-metadata yt-formatted-string, h1.title');
+    return titleEl ? titleEl.textContent.trim() : document.title.replace(/\s*-\s*YouTube$/, '').trim();
+  }
+
+  function showToast(message) {
+    const v = (videoEl && videoEl.isConnected ? videoEl : null) || findActiveVideo();
+    const container = (v && (v.closest('.html5-video-player') || v.parentElement)) || document.body;
+    if (!container) return;
+
+    if (toastEl && toastEl.parentElement !== container) {
+      toastEl.remove();
+      toastEl = null;
+    }
+    if (!toastEl) {
+      toastEl = container.querySelector(`#${TOAST_ID}`) || document.createElement('div');
+      toastEl.id = TOAST_ID;
+      toastEl.setAttribute('role', 'status');
+      toastEl.setAttribute('aria-live', 'polite');
+      if (!toastEl.parentElement) {
+        container.appendChild(toastEl);
+      }
+    }
+
+    toastEl.textContent = message;
+    toastEl.classList.add('yt-blackout-toast-visible');
+
+    if (typeof document.ariaNotify === 'function') {
+      try {
+        document.ariaNotify(message);
+      } catch {
+        // Ignore if unsupported in current context
+      }
+    }
+
+    if (toastTimer !== null) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      if (toastEl) toastEl.classList.remove('yt-blackout-toast-visible');
+      toastTimer = null;
+    }, 2400);
+  }
+
   function findActiveVideo() {
     if (location.pathname.startsWith('/shorts/')) {
-      const shortsVideo = document.querySelector('ytd-reel-video-renderer[is-active] video.html5-main-video');
+      const shortsVideo =
+        document.querySelector('ytd-reel-video-renderer[is-active] video.html5-main-video') ||
+        document.querySelector('ytd-reel-video-renderer[is-active] video');
       if (shortsVideo) return shortsVideo;
     }
-    return document.querySelector('video.html5-main-video') || document.querySelector('video');
+
+    const moviePlayerVideo =
+      document.querySelector('#movie_player video.html5-main-video') ||
+      document.querySelector('#movie_player video');
+    if (moviePlayerVideo) return moviePlayerVideo;
+
+    const candidates = document.querySelectorAll('video.html5-main-video');
+    for (let i = 0; i < candidates.length; i++) {
+      if (candidates[i].offsetWidth > 0 && candidates[i].offsetHeight > 0) {
+        return candidates[i];
+      }
+    }
+
+    return candidates[0] || document.querySelector('video');
   }
 
   function isAdPlaying(video) {
@@ -234,7 +306,7 @@
   }
 
   function detachVideo() {
-    clearTimers();
+    clearPlaybackTimers();
     setBlackout(false);
     removeMarkers();
     if (videoEl) {
@@ -278,12 +350,21 @@
   async function loadCurrentVideoData() {
     const gen = ++loadGeneration;
     const videoId = Core.extractVideoId(location.href);
+    const switchedVideo = videoId !== currentVideoId;
+    if (switchedVideo) {
+      quickMarkStart = null;
+      mergedIntervals = [];
+      intervalsVersion++;
+      setBlackout(false);
+      removeMarkers();
+    }
     currentVideoId = videoId;
 
     if (!videoId) {
       mergedIntervals = [];
       detachVideo();
       removeOverlay();
+      removeToast();
       return;
     }
 
@@ -293,6 +374,9 @@
       settings = ctx.settings;
       mergedIntervals = Core.mergeIntervals(ctx.ranges);
       intervalsVersion++;
+      if (ctx.ranges.length > 0) {
+        Storage.touchVideoLastUsed(videoId).catch(() => { });
+      }
     } catch {
       if (gen !== loadGeneration) return;
       mergedIntervals = [];
@@ -312,16 +396,22 @@
 
     let relevant = false;
     if (changes[Storage.SETTINGS_KEY]) {
-      const prevMute = settings.muteDuringBlackout;
+      const prev = settings;
       settings = Storage.normalizeSettings(changes[Storage.SETTINGS_KEY].newValue);
-      if (isBlackedOut && settings.muteDuringBlackout !== prevMute) {
+      const playbackSettingsChanged =
+        settings.enabled !== prev.enabled ||
+        settings.muteDuringBlackout !== prev.muteDuringBlackout ||
+        settings.showTimelineMarkers !== prev.showTimelineMarkers;
+      if (isBlackedOut && settings.muteDuringBlackout !== prev.muteDuringBlackout) {
         if (settings.muteDuringBlackout) {
           applyMuteOnEnter();
         } else {
           restoreMuteIfOwned();
         }
       }
-      relevant = true;
+      if (playbackSettingsChanged) {
+        relevant = true;
+      }
     }
 
     if (currentVideoId) {
@@ -348,8 +438,11 @@
     }
   }
 
-  function onRuntimeMessage(message, _sender, sendResponse) {
+  function onRuntimeMessage(message, sender, sendResponse) {
     if (!message || typeof message !== 'object') return false;
+    if (sender && ext.runtime && ext.runtime.id && sender.id && sender.id !== ext.runtime.id) {
+      return false;
+    }
 
     const vid = Core.extractVideoId(location.href);
     // Avoid racing with the active video frame from unrelated hidden YouTube iframes
@@ -360,10 +453,11 @@
     if (message.type === 'GET_VIDEO_STATE') {
       if (vid !== currentVideoId) {
         loadCurrentVideoData();
+      } else if (vid && (!videoEl || !videoEl.isConnected)) {
+        attachVideo(0);
       }
       const v = (videoEl && videoEl.isConnected ? videoEl : null) || findActiveVideo();
-      const titleEl = document.querySelector('h1.ytd-watch-metadata yt-formatted-string, h1.title');
-      const title = titleEl ? titleEl.textContent.trim() : document.title.replace(/\s*-\s*YouTube$/, '').trim();
+      const title = getVideoTitle();
 
       sendResponse({
         videoId: vid,
@@ -376,10 +470,18 @@
 
     if (message.type === 'SEEK_TO' && typeof message.time === 'number') {
       if (!vid) return false;
+      const switchedVideo = vid !== currentVideoId;
+      if (switchedVideo) {
+        loadCurrentVideoData();
+      } else if (!videoEl || !videoEl.isConnected) {
+        attachVideo(0);
+      }
       const v = (videoEl && videoEl.isConnected ? videoEl : null) || findActiveVideo();
       if (v && Number.isFinite(message.time) && message.time >= 0) {
         v.currentTime = message.time;
-        syncBlackout();
+        if (!switchedVideo) {
+          syncBlackout();
+        }
       }
       sendResponse({ ok: true });
       return false;
@@ -394,17 +496,97 @@
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
   }
 
+  async function handleQuickMark() {
+    const vid = currentVideoId || Core.extractVideoId(location.href);
+    if (!vid) return;
+    const v = (videoEl && videoEl.isConnected ? videoEl : null) || findActiveVideo();
+    if (!v || !Number.isFinite(v.currentTime)) return;
+
+    const now = Math.round(v.currentTime * 10) / 10;
+
+    if (quickMarkStart === null || now <= quickMarkStart) {
+      quickMarkStart = now;
+      const startStr = Core.formatTimestamp(now);
+      Storage.saveDraft(vid, { start: startStr, end: '', label: '' }).catch(() => { });
+      showToast(`Blackout start: ${startStr} (press Alt+M to set end)`);
+      return;
+    }
+
+    const start = quickMarkStart;
+    const end = now;
+    quickMarkStart = null;
+
+    try {
+      const ctx = await Storage.loadVideoContext(vid);
+      if (Core.extractVideoId(location.href) !== vid) return;
+
+      const isDuplicate = ctx.ranges.some((r) => r.start === start && r.end === end && !r.label);
+      if (isDuplicate) {
+        showToast(`Range already exists: ${Core.formatTimestamp(start)} – ${Core.formatTimestamp(end)}`);
+        return;
+      }
+
+      const nextRanges = [
+        ...ctx.ranges,
+        {
+          id: Core.createRangeId(),
+          start,
+          end,
+          enabled: true
+        }
+      ];
+      await Storage.saveVideoRanges(vid, nextRanges);
+      Storage.saveVideoTitle(vid, getVideoTitle()).catch(() => { });
+      Storage.clearDraft().catch(() => { });
+      showToast(`Added blackout: ${Core.formatTimestamp(start)} – ${Core.formatTimestamp(end)}`);
+    } catch {
+      showToast('Could not save blackout range');
+    }
+  }
+
   function onKeyDown(e) {
-    if (e.repeat || !currentVideoId || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    if (e.key !== 'b' && e.key !== 'B') return;
+    if (e.repeat || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const key = e.key.toLowerCase();
+    if (key !== 'b' && key !== 'm') return;
+    const vid = Core.extractVideoId(location.href);
+    if (!vid) return;
     const target = (typeof e.composedPath === 'function' && e.composedPath()[0]) || e.target;
     if (isEditableTarget(target)) return;
 
     e.preventDefault();
+    if (vid !== currentVideoId) {
+      loadCurrentVideoData();
+    }
+
+    if (key === 'm') {
+      handleQuickMark();
+      return;
+    }
+
     settings = { ...settings, enabled: !settings.enabled };
-    Storage.saveSettings(settings).catch(() => {});
+    Storage.saveSettings(settings).catch(() => { });
     updateTimeUpdateListener();
     syncBlackout();
+    showToast(settings.enabled ? 'YouTube Blackout: On' : 'YouTube Blackout: Off');
+  }
+
+  function onDocumentMediaEvent(e) {
+    const target = e.target;
+    if (!target || target.tagName !== 'VIDEO') return;
+    const vid = Core.extractVideoId(location.href);
+    if (!vid) return;
+
+    if (vid !== currentVideoId) {
+      loadCurrentVideoData();
+      return;
+    }
+
+    const active = findActiveVideo();
+    if (active && active !== videoEl) {
+      attachVideo(0);
+    } else if (videoEl) {
+      syncBlackout();
+    }
   }
 
   // YouTube SPA navigation hooks (no heavy MutationObserver)
@@ -415,8 +597,22 @@
     }
   }, { passive: true });
   window.addEventListener('popstate', loadCurrentVideoData, { passive: true });
-  window.addEventListener('pagehide', detachVideo, { passive: true });
+  window.addEventListener('pagehide', () => {
+    detachVideo();
+    removeToast();
+  }, { passive: true });
   window.addEventListener('keydown', onKeyDown);
+  document.addEventListener('play', onDocumentMediaEvent, true);
+  document.addEventListener('loadedmetadata', onDocumentMediaEvent, true);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    const vid = Core.extractVideoId(location.href);
+    if (vid !== currentVideoId) {
+      loadCurrentVideoData();
+    } else if (videoEl) {
+      syncBlackout();
+    }
+  }, { passive: true });
 
   ext.storage.onChanged.addListener(onStorageChanged);
   ext.runtime.onMessage.addListener(onRuntimeMessage);

@@ -102,10 +102,115 @@ h1 {
   transform: translateX(16px);
 }
 
+.header-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.header-controls .btn-ghost {
+  padding: 3px 8px;
+}
+
+.header-controls .btn-ghost.active {
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.paused-banner {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(255, 107, 107, 0.12);
+  border: 1px solid rgba(255, 107, 107, 0.35);
+  color: #ffb3b3;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 .empty-state {
-  padding: 24px 8px;
+  padding: 14px 8px 6px;
   text-align: center;
   color: var(--muted);
+}
+
+.empty-state p {
+  margin: 0;
+}
+
+.library-panel {
+  margin-top: 10px;
+}
+
+.library-panel .bulk-status {
+  margin-bottom: 6px;
+  white-space: normal;
+}
+
+.library-search {
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+
+.library-search:focus {
+  border-color: var(--accent);
+}
+
+.library-title {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+
+.library-title:hover {
+  text-decoration: underline;
+}
+
+.library-footer {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.retention-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.retention-select {
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.retention-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .video-meta {
@@ -332,6 +437,11 @@ textarea:focus-visible {
 
 .range-item.editing {
   border-color: var(--accent);
+}
+
+.range-item.active-now {
+  border-left: 3px solid var(--accent);
+  background: #221616;
 }
 
 .range-actions {

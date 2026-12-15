@@ -13,11 +13,18 @@
         <span class="dot" aria-hidden="true"></span>
         <h1>YouTube Blackout</h1>
       </div>
-      <label class="switch" title="Enable or disable blackout globally (Alt+B on YouTube)">
-        <input type="checkbox" id="global-enabled" aria-label="Enable or disable blackout globally" checked />
-        <span class="slider"></span>
-      </label>
+      <div class="header-controls">
+        <button type="button" id="library-toggle" class="btn-ghost" title="View all saved videos &amp; backups">Saved</button>
+        <label class="switch" title="Enable or disable blackout globally (Alt+B on YouTube)">
+          <input type="checkbox" id="global-enabled" aria-label="Enable or disable blackout globally" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
     </header>
+
+    <div id="paused-banner" class="paused-banner hidden" role="status">
+      Blackout is paused — toggle on or press <kbd>Alt</kbd>+<kbd>B</kbd> on YouTube.
+    </div>
 
     <div id="not-youtube" class="empty-state hidden">
       <p>Open a YouTube video to add blackout timestamps.</p>
@@ -75,6 +82,7 @@
         <div class="section-header">
           <span id="range-count">0 ranges</span>
           <div class="section-actions">
+            <button type="button" id="toggle-all" class="btn-link hidden" title="Enable or disable all ranges">Disable all</button>
             <button type="button" id="copy-all" class="btn-link hidden" title="Copy all ranges as text">Copy</button>
             <button type="button" id="clear-all" class="btn-link hidden">Clear all</button>
           </div>
@@ -92,9 +100,45 @@
           <input type="checkbox" id="markers-toggle" checked />
           <span>Show markers on progress bar</span>
         </label>
-        <div class="shortcut-hint">Tip: Press <kbd>Alt</kbd>+<kbd>B</kbd> on YouTube to toggle blackout</div>
+        <div class="shortcut-hint">
+          <kbd>Alt</kbd>+<kbd>B</kbd> toggle blackout · <kbd>Alt</kbd>+<kbd>M</kbd> mark start / end
+        </div>
       </footer>
     </main>
+
+    <section id="library-panel" class="library-panel hidden" aria-label="Saved videos">
+      <div class="section-header">
+        <span id="library-count">Saved videos (0)</span>
+        <div class="section-actions">
+          <button type="button" id="export-backup" class="btn-link" title="Download all saved ranges as JSON">Export</button>
+          <button type="button" id="import-backup" class="btn-link" title="Restore ranges from a JSON backup">Import</button>
+          <button type="button" id="clear-all-videos" class="btn-link hidden" title="Delete saved timestamps for all videos">Clear all</button>
+          <input type="file" id="import-file" accept=".json,application/json" class="hidden" />
+        </div>
+      </div>
+      <div id="library-status" class="bulk-status hidden" role="status"></div>
+      <input
+        type="search"
+        id="library-search"
+        class="library-search hidden"
+        placeholder="Filter saved videos..."
+        aria-label="Filter saved videos"
+        autocomplete="off"
+      />
+      <ul id="library-list" class="range-list"></ul>
+      <p id="no-saved-videos" class="muted-note">No saved videos yet.</p>
+      <div class="library-footer">
+        <label class="retention-row" for="retention-select">
+          <span>Auto-delete unused</span>
+          <select id="retention-select" class="retention-select">
+            <option value="30">After 30 days</option>
+            <option value="90" selected>After 90 days</option>
+            <option value="365">After 1 year</option>
+            <option value="0">Never</option>
+          </select>
+        </label>
+      </div>
+    </section>
   </div>
 
   <script src="../src/core.js"></script>

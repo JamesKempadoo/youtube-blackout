@@ -8,6 +8,8 @@
 
   const els = {
     globalEnabled: document.getElementById('global-enabled'),
+    libraryToggle: document.getElementById('library-toggle'),
+    pausedBanner: document.getElementById('paused-banner'),
     notYoutube: document.getElementById('not-youtube'),
     videoPanel: document.getElementById('video-panel'),
     videoTitle: document.getElementById('video-title'),
@@ -27,34 +29,89 @@
     bulkImport: document.getElementById('bulk-import'),
     bulkStatus: document.getElementById('bulk-status'),
     rangeCount: document.getElementById('range-count'),
+    toggleAll: document.getElementById('toggle-all'),
     copyAll: document.getElementById('copy-all'),
     clearAll: document.getElementById('clear-all'),
     rangeList: document.getElementById('range-list'),
     noRanges: document.getElementById('no-ranges'),
     muteToggle: document.getElementById('mute-toggle'),
-    markersToggle: document.getElementById('markers-toggle')
+    markersToggle: document.getElementById('markers-toggle'),
+    libraryPanel: document.getElementById('library-panel'),
+    libraryCount: document.getElementById('library-count'),
+    librarySearch: document.getElementById('library-search'),
+    libraryList: document.getElementById('library-list'),
+    noSavedVideos: document.getElementById('no-saved-videos'),
+    exportBackup: document.getElementById('export-backup'),
+    importBackup: document.getElementById('import-backup'),
+    clearAllVideos: document.getElementById('clear-all-videos'),
+    retentionSelect: document.getElementById('retention-select'),
+    importFile: document.getElementById('import-file'),
+    libraryStatus: document.getElementById('library-status')
   };
 
   let activeTabId = null;
+  let currentWindowId = null;
   let currentVideoId = null;
+  let currentVideoTitle = '';
+  let currentVideoTime = null;
   let ranges = [];
+  let cachedSavedVideos = [];
   let settings = { ...Storage.DEFAULT_SETTINGS };
   let editingId = null;
-  let clearConfirmTimer = null;
+  let showingLibrary = false;
+  let libraryRenderGen = 0;
+  let tabLoadGen = 0;
   let copyFeedbackTimer = null;
+  let draftSaveTimer = null;
 
-  function makeRangeId() {
-    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const MAX_BACKUP_BYTES = 5 * 1024 * 1024;
+
+  function applySettingsToUI() {
+    els.globalEnabled.checked = settings.enabled;
+    els.muteToggle.checked = settings.muteDuringBlackout;
+    els.markersToggle.checked = settings.showTimelineMarkers;
+    els.retentionSelect.value = String(settings.retentionDays);
+    els.pausedBanner.classList.toggle('hidden', settings.enabled);
+    if (currentVideoId) {
+      renderRanges();
+    }
   }
 
-  function resetClearConfirm() {
-    if (clearConfirmTimer !== null) {
-      clearTimeout(clearConfirmTimer);
-      clearConfirmTimer = null;
+  function wireTwoStepConfirm(buttonEl, defaultLabel, onConfirm) {
+    let timer = null;
+
+    function reset() {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      buttonEl.textContent = defaultLabel;
+      buttonEl.classList.remove('confirming');
+      buttonEl.dataset.confirming = '';
     }
-    els.clearAll.textContent = 'Clear all';
-    els.clearAll.classList.remove('confirming');
-    els.clearAll.dataset.confirming = '';
+
+    buttonEl.addEventListener('click', () => {
+      if (buttonEl.dataset.confirming === '1') {
+        reset();
+        onConfirm();
+        return;
+      }
+      buttonEl.dataset.confirming = '1';
+      buttonEl.textContent = 'Confirm clear?';
+      buttonEl.classList.add('confirming');
+      timer = setTimeout(reset, 3000);
+    });
+
+    buttonEl.addEventListener('blur', reset);
+    return { reset };
+  }
+
+  function formatLastUsed(ts) {
+    if (typeof ts !== 'number' || !Number.isFinite(ts)) return '';
+    const days = Math.floor(Math.max(0, Date.now() - ts) / 86400000);
+    if (days === 0) return 'today';
+    if (days === 1) return '1d ago';
+    return `${days}d ago`;
   }
 
   function resetForm() {
@@ -67,9 +124,24 @@
     showError('');
   }
 
+  async function restoreDraftToForm() {
+    if (!currentVideoId || editingId !== null) return;
+    try {
+      const draft = await Storage.loadDraft(currentVideoId);
+      if (draft && editingId === null) {
+        els.startInput.value = draft.start;
+        els.endInput.value = draft.end;
+        els.labelInput.value = draft.label;
+      }
+    } catch {
+      // Ignore draft read failure
+    }
+  }
+
   function exitEditMode() {
     resetForm();
     renderRanges();
+    restoreDraftToForm();
   }
 
   function enterEditMode(item) {
@@ -99,7 +171,132 @@
     els.bulkStatus.classList.toggle('error-text', Boolean(isError));
   }
 
+  function persistDraftNow() {
+    if (draftSaveTimer !== null) {
+      clearTimeout(draftSaveTimer);
+      draftSaveTimer = null;
+    }
+    if (!currentVideoId || editingId !== null) return;
+    Storage.saveDraft(currentVideoId, {
+      start: els.startInput.value,
+      end: els.endInput.value,
+      label: els.labelInput.value
+    }).catch(() => {});
+  }
+
+  function scheduleDraftSave() {
+    if (!currentVideoId || editingId !== null) return;
+    if (draftSaveTimer !== null) clearTimeout(draftSaveTimer);
+    draftSaveTimer = setTimeout(persistDraftNow, 150);
+  }
+
+  function showLibraryStatus(msg, isError) {
+    if (!msg) {
+      els.libraryStatus.textContent = '';
+      els.libraryStatus.classList.add('hidden');
+      els.libraryStatus.classList.remove('error-text');
+      return;
+    }
+    els.libraryStatus.textContent = msg;
+    els.libraryStatus.classList.remove('hidden');
+    els.libraryStatus.classList.toggle('error-text', Boolean(isError));
+  }
+
+  function renderLibraryItems() {
+    const query = els.librarySearch.value.trim().toLowerCase();
+    const filtered = query
+      ? cachedSavedVideos.filter(
+          (v) => v.title.toLowerCase().includes(query) || v.videoId.toLowerCase().includes(query)
+        )
+      : cachedSavedVideos;
+
+    els.libraryList.textContent = '';
+    els.libraryCount.textContent = query
+      ? `Saved videos (${filtered.length}/${cachedSavedVideos.length})`
+      : `Saved videos (${cachedSavedVideos.length})`;
+    els.noSavedVideos.textContent =
+      cachedSavedVideos.length === 0 ? 'No saved videos yet.' : 'No matching saved videos.';
+    els.noSavedVideos.classList.toggle('hidden', filtered.length > 0);
+    els.clearAllVideos.classList.toggle('hidden', cachedSavedVideos.length === 0);
+    els.librarySearch.classList.toggle('hidden', cachedSavedVideos.length < 4 && !query);
+    if (cachedSavedVideos.length === 0) clearLibraryConfirm.reset();
+
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < filtered.length; i++) {
+      const item = filtered[i];
+      const li = document.createElement('li');
+      li.className = 'range-item';
+      li.dataset.videoId = item.videoId;
+
+      const main = document.createElement('div');
+      main.className = 'range-main';
+
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'library-title';
+      openBtn.dataset.action = 'open-video';
+      openBtn.textContent = item.title || `Video ${item.videoId}`;
+      openBtn.title = `Open ${item.title || item.videoId} on YouTube`;
+
+      const meta = document.createElement('div');
+      meta.className = 'range-label';
+      const countText = item.ranges.length === 1 ? '1 range' : `${item.ranges.length} ranges`;
+      const age = formatLastUsed(item.lastUsed);
+      meta.textContent = age ? `${countText} · ${age} · ${item.videoId}` : `${countText} · ${item.videoId}`;
+
+      main.appendChild(openBtn);
+      main.appendChild(meta);
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn-delete';
+      delBtn.dataset.action = 'delete-video';
+      delBtn.title = 'Delete all ranges for this video';
+      delBtn.setAttribute('aria-label', `Delete saved ranges for ${item.title || item.videoId}`);
+      delBtn.textContent = '×';
+
+      li.appendChild(main);
+      li.appendChild(delBtn);
+      frag.appendChild(li);
+    }
+
+    els.libraryList.appendChild(frag);
+  }
+
+  async function renderLibrary() {
+    const gen = ++libraryRenderGen;
+    const videos = await Storage.loadAllSavedVideos();
+    if (gen !== libraryRenderGen) return;
+    cachedSavedVideos = videos;
+    renderLibraryItems();
+  }
+
+  function setLibraryView(open) {
+    showingLibrary = Boolean(open);
+    if (!currentVideoId) {
+      els.videoPanel.classList.add('hidden');
+      els.notYoutube.classList.remove('hidden');
+      els.libraryPanel.classList.remove('hidden');
+      els.libraryToggle.classList.add('hidden');
+      renderLibrary();
+      return;
+    }
+
+    els.libraryToggle.classList.remove('hidden');
+    els.libraryToggle.classList.toggle('active', showingLibrary);
+    els.libraryToggle.textContent = showingLibrary ? 'Back' : 'Saved';
+    els.videoPanel.classList.toggle('hidden', showingLibrary);
+    els.libraryPanel.classList.toggle('hidden', !showingLibrary);
+    if (showingLibrary) {
+      showLibraryStatus('', false);
+      renderLibrary();
+    } else {
+      els.librarySearch.value = '';
+    }
+  }
+
   async function saveSettings() {
+    applySettingsToUI();
     try {
       await Storage.saveSettings(settings);
     } catch {
@@ -111,14 +308,25 @@
     if (!currentVideoId) return;
     try {
       ranges = await Storage.saveVideoRanges(currentVideoId, ranges);
+      if (ranges.length > 0 && currentVideoTitle) {
+        Storage.saveVideoTitle(currentVideoId, currentVideoTitle).catch(() => {});
+      }
       renderRanges();
     } catch {
       showError('Failed to save ranges.');
     }
   }
 
-  async function getLiveVideoState() {
+  async function getLiveVideoState(preferTopFrame) {
     if (activeTabId === null) return null;
+    if (preferTopFrame) {
+      try {
+        const topState = await ext.tabs.sendMessage(activeTabId, { type: 'GET_VIDEO_STATE' }, { frameId: 0 });
+        if (topState && topState.videoId) return topState;
+      } catch {
+        // Fall through to all-frames query for embeds
+      }
+    }
     try {
       return await ext.tabs.sendMessage(activeTabId, { type: 'GET_VIDEO_STATE' });
     } catch {
@@ -129,16 +337,27 @@
   async function seekTo(time) {
     if (activeTabId === null) return;
     try {
-      await ext.tabs.sendMessage(activeTabId, { type: 'SEEK_TO', time });
+      await ext.tabs.sendMessage(activeTabId, { type: 'SEEK_TO', time }, { frameId: 0 });
     } catch {
-      // Content script may not be ready; ignore safely
+      try {
+        await ext.tabs.sendMessage(activeTabId, { type: 'SEEK_TO', time });
+      } catch {
+        // Content script may not be ready; ignore safely
+      }
     }
   }
 
   function renderRanges() {
     els.rangeList.textContent = '';
     const count = ranges.length;
-    els.rangeCount.textContent = count === 1 ? '1 range' : `${count} ranges`;
+    const merged = Core.mergeIntervals(ranges);
+    const totalSec = Core.computeTotalDuration(merged);
+    const countLabel = count === 1 ? '1 range' : `${count} ranges`;
+    els.rangeCount.textContent = totalSec > 0 ? `${countLabel} · ${Core.formatTimestamp(totalSec)}` : countLabel;
+
+    const anyEnabled = ranges.some((r) => r.enabled !== false);
+    els.toggleAll.classList.toggle('hidden', count < 2);
+    els.toggleAll.textContent = anyEnabled ? 'Disable all' : 'Enable all';
     els.copyAll.classList.toggle('hidden', count === 0);
     els.clearAll.classList.toggle('hidden', count === 0);
     els.noRanges.classList.toggle('hidden', count > 0);
@@ -146,11 +365,20 @@
     const frag = document.createDocumentFragment();
     for (let i = 0; i < ranges.length; i++) {
       const item = ranges[i];
+      const isEnabled = item.enabled !== false;
+      const isActiveNow =
+        settings.enabled &&
+        isEnabled &&
+        typeof currentVideoTime === 'number' &&
+        currentVideoTime >= item.start &&
+        currentVideoTime < item.end;
+
       const li = document.createElement('li');
       li.className =
         'range-item' +
-        (item.enabled === false ? ' disabled' : '') +
-        (item.id === editingId ? ' editing' : '');
+        (!isEnabled ? ' disabled' : '') +
+        (item.id === editingId ? ' editing' : '') +
+        (isActiveNow ? ' active-now' : '');
       li.dataset.id = item.id;
 
       const rangeLabel = `${Core.formatTimestamp(item.start)} – ${Core.formatTimestamp(item.end)}`;
@@ -235,6 +463,8 @@
 
     const action = btn.dataset.action;
     if (action === 'seek') {
+      currentVideoTime = item.start;
+      renderRanges();
       seekTo(item.start);
     } else if (action === 'edit') {
       enterEditMode(item);
@@ -248,19 +478,150 @@
   });
 
   async function fillCurrentTime(inputEl) {
-    const state = await getLiveVideoState();
+    const state = await getLiveVideoState(true);
     if (state && typeof state.currentTime === 'number') {
       const rounded = Math.round(state.currentTime * 10) / 10;
       inputEl.value = Core.formatTimestamp(rounded);
       showError('');
+      persistDraftNow();
     } else {
       showError('Could not read current time. Try refreshing the YouTube tab.');
     }
   }
 
+  els.startInput.addEventListener('input', scheduleDraftSave);
+  els.endInput.addEventListener('input', scheduleDraftSave);
+  els.labelInput.addEventListener('input', scheduleDraftSave);
+  window.addEventListener('pagehide', persistDraftNow);
   els.startNow.addEventListener('click', () => fillCurrentTime(els.startInput));
   els.endNow.addEventListener('click', () => fillCurrentTime(els.endInput));
   els.cancelEdit.addEventListener('click', exitEditMode);
+  els.libraryToggle.addEventListener('click', () => setLibraryView(!showingLibrary));
+  els.librarySearch.addEventListener('input', renderLibraryItems);
+
+  els.toggleAll.addEventListener('click', () => {
+    const anyEnabled = ranges.some((r) => r.enabled !== false);
+    const nextEnabled = !anyEnabled;
+    for (let i = 0; i < ranges.length; i++) {
+      ranges[i].enabled = nextEnabled;
+    }
+    saveRanges();
+  });
+
+  els.libraryList.addEventListener('click', async (e) => {
+    const btn = e.target && e.target.closest('button[data-action]');
+    if (!btn) return;
+    const li = btn.closest('.range-item');
+    const vid = li && li.dataset.videoId;
+    if (!vid) return;
+
+    if (btn.dataset.action === 'open-video') {
+      ext.tabs.create({ url: `https://www.youtube.com/watch?v=${encodeURIComponent(vid)}` });
+    } else if (btn.dataset.action === 'delete-video') {
+      try {
+        await Storage.deleteVideoData(vid);
+        if (vid === currentVideoId) {
+          ranges = [];
+          renderRanges();
+        }
+        await renderLibrary();
+      } catch {
+        showLibraryStatus('Failed to delete saved video.', true);
+      }
+    }
+  });
+
+  els.exportBackup.addEventListener('click', async () => {
+    try {
+      const backup = await Storage.exportBackup();
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `youtube-blackout-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showLibraryStatus('Backup exported.', false);
+    } catch {
+      showLibraryStatus('Failed to export backup.', true);
+    }
+  });
+
+  els.importBackup.addEventListener('click', () => {
+    els.importFile.value = '';
+    els.importFile.click();
+  });
+
+  const clearLibraryConfirm = wireTwoStepConfirm(els.clearAllVideos, 'Clear all', async () => {
+    try {
+      const count = await Storage.clearAllVideos();
+      ranges = [];
+      els.librarySearch.value = '';
+      resetForm();
+      renderRanges();
+      await renderLibrary();
+      showLibraryStatus(
+        `Cleared timestamps for ${count} video${count === 1 ? '' : 's'}.`,
+        false
+      );
+    } catch {
+      showLibraryStatus('Failed to clear saved videos.', true);
+    }
+  });
+
+  els.retentionSelect.addEventListener('change', async () => {
+    settings.retentionDays = Number(els.retentionSelect.value);
+    await saveSettings();
+    if (settings.retentionDays > 0) {
+      try {
+        const pruned = await Storage.pruneStaleVideos(settings.retentionDays);
+        if (pruned > 0) {
+          await renderLibrary();
+          if (currentVideoId) {
+            const ctx = await Storage.loadVideoContext(currentVideoId);
+            ranges = ctx.ranges;
+            renderRanges();
+          }
+          showLibraryStatus(
+            `Removed ${pruned} unused video${pruned === 1 ? '' : 's'}.`,
+            false
+          );
+        }
+      } catch {
+        // Ignore prune error
+      }
+    }
+  });
+
+  els.importFile.addEventListener('change', async () => {
+    const file = els.importFile.files && els.importFile.files[0];
+    if (!file) return;
+    if (file.size > MAX_BACKUP_BYTES) {
+      showLibraryStatus('Backup file is too large (max 5 MB).', true);
+      return;
+    }
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const result = await Storage.importBackup(parsed);
+      settings = await Storage.loadSettings();
+      applySettingsToUI();
+      await renderLibrary();
+      if (currentVideoId) {
+        const ctx = await Storage.loadVideoContext(currentVideoId);
+        ranges = ctx.ranges;
+        renderRanges();
+      }
+      showLibraryStatus(
+        `Imported ${result.rangeCount} range${result.rangeCount === 1 ? '' : 's'} across ${result.videoCount} video${result.videoCount === 1 ? '' : 's'}.`,
+        false
+      );
+    } catch {
+      showLibraryStatus('Invalid backup JSON file.', true);
+    }
+  });
 
   els.globalEnabled.addEventListener('change', () => {
     settings.enabled = els.globalEnabled.checked;
@@ -304,7 +665,7 @@
       );
       if (exists) continue;
       ranges.push({
-        id: makeRangeId(),
+        id: Core.createRangeId(),
         start: item.start,
         end: item.end,
         label: item.label,
@@ -367,25 +728,20 @@
     }
   });
 
-  els.clearAll.addEventListener('click', () => {
-    if (els.clearAll.dataset.confirming === '1') {
-      resetClearConfirm();
-      if (editingId !== null) exitEditMode();
-      ranges = [];
-      saveRanges();
-      return;
-    }
-    els.clearAll.dataset.confirming = '1';
-    els.clearAll.textContent = 'Confirm clear?';
-    els.clearAll.classList.add('confirming');
-    clearConfirmTimer = setTimeout(resetClearConfirm, 3000);
+  const clearRangesConfirm = wireTwoStepConfirm(els.clearAll, 'Clear all', () => {
+    if (editingId !== null) exitEditMode();
+    ranges = [];
+    saveRanges();
   });
 
-  els.clearAll.addEventListener('blur', resetClearConfirm);
-
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && editingId !== null) {
+    if (e.key !== 'Escape') return;
+    if (editingId !== null) {
+      e.preventDefault();
       exitEditMode();
+    } else if (showingLibrary && currentVideoId) {
+      e.preventDefault();
+      setLibraryView(false);
     }
   });
 
@@ -425,7 +781,8 @@
       return;
     }
 
-    if (editingId !== null) {
+    const wasEditing = editingId !== null;
+    if (wasEditing) {
       const target = ranges.find((r) => r.id === editingId);
       if (target) {
         target.start = start;
@@ -434,7 +791,7 @@
       }
     } else {
       ranges.push({
-        id: makeRangeId(),
+        id: Core.createRangeId(),
         start,
         end,
         label: label || undefined,
@@ -443,61 +800,154 @@
     }
 
     resetForm();
+    if (!wasEditing) {
+      if (draftSaveTimer !== null) {
+        clearTimeout(draftSaveTimer);
+        draftSaveTimer = null;
+      }
+      Storage.clearDraft().catch(() => {});
+    } else {
+      restoreDraftToForm();
+    }
     await saveRanges();
     els.startInput.focus();
   });
 
-  async function init() {
-    try {
-      settings = await Storage.loadSettings();
-      els.globalEnabled.checked = settings.enabled;
-      els.muteToggle.checked = settings.muteDuringBlackout;
-      els.markersToggle.checked = settings.showTimelineMarkers;
+  async function loadActiveTab(explicitTabId) {
+    const gen = ++tabLoadGen;
+    persistDraftNow();
 
-      const tabs = await ext.tabs.query({ active: true, currentWindow: true });
-      const tab = tabs && tabs[0];
-      if (!tab || !tab.url) {
-        els.notYoutube.classList.remove('hidden');
+    try {
+      let tab = null;
+      if (typeof explicitTabId === 'number') {
+        try {
+          tab = await ext.tabs.get(explicitTabId);
+        } catch {
+          tab = null;
+        }
+      }
+      if (!tab) {
+        const tabs = await ext.tabs.query({ active: true, currentWindow: true });
+        tab = tabs && tabs[0];
+      }
+      if (gen !== tabLoadGen) return;
+
+      if (!tab || typeof tab.id !== 'number') {
+        activeTabId = null;
+        currentVideoId = null;
+        currentVideoTitle = '';
+        currentVideoTime = null;
+        ranges = [];
+        resetForm();
+        clearRangesConfirm.reset();
+        setLibraryView(true);
         return;
       }
 
       activeTabId = tab.id;
-      let videoId = Core.extractVideoId(tab.url);
+      if (typeof tab.windowId === 'number') {
+        currentWindowId = tab.windowId;
+      }
+      let videoId = tab.url ? Core.extractVideoId(tab.url) : null;
       let title = tab.title ? tab.title.replace(/\s*-\s*YouTube$/, '').trim() : '';
 
-      const liveState = await getLiveVideoState();
+      const liveState = await getLiveVideoState(videoId !== null);
+      if (gen !== tabLoadGen) return;
+
       if (liveState && liveState.videoId) {
         videoId = liveState.videoId;
         if (liveState.title) title = liveState.title;
       }
+      currentVideoTime =
+        liveState && typeof liveState.currentTime === 'number' && Number.isFinite(liveState.currentTime)
+          ? liveState.currentTime
+          : null;
 
       if (!videoId) {
-        els.notYoutube.classList.remove('hidden');
+        currentVideoId = null;
+        currentVideoTitle = '';
+        currentVideoTime = null;
+        ranges = [];
+        resetForm();
+        clearRangesConfirm.reset();
+        setLibraryView(true);
         return;
       }
 
+      const switchedVideo = videoId !== currentVideoId;
       currentVideoId = videoId;
+      currentVideoTitle = title || '';
       els.videoTitle.textContent = title || 'YouTube Video';
       els.videoTitle.title = title || videoId;
       els.videoId.textContent = `Video ID: ${videoId}`;
 
-      const ctx = await Storage.loadVideoContext(videoId);
-      ranges = ctx.ranges;
+      if (switchedVideo) {
+        resetForm();
+        clearRangesConfirm.reset();
+        showBulkStatus('', false);
+      }
 
-      els.videoPanel.classList.remove('hidden');
+      const ctx = await Storage.loadVideoContext(videoId);
+      if (gen !== tabLoadGen) return;
+
+      ranges = ctx.ranges;
+      if (switchedVideo) {
+        await restoreDraftToForm();
+        if (gen !== tabLoadGen) return;
+      }
+
+      if (switchedVideo || els.libraryToggle.classList.contains('hidden')) {
+        setLibraryView(false);
+      }
       renderRanges();
     } catch {
-      els.notYoutube.classList.remove('hidden');
+      if (gen !== tabLoadGen) return;
+      currentVideoId = null;
+      currentVideoTitle = '';
+      ranges = [];
+      setLibraryView(true);
     }
   }
+
+  async function init() {
+    try {
+      settings = await Storage.loadSettings();
+      applySettingsToUI();
+      if (settings.retentionDays > 0) {
+        Storage.pruneStaleVideos(settings.retentionDays).catch(() => {});
+      }
+    } catch {
+      // Keep defaults
+    }
+    await loadActiveTab();
+  }
+
+  if (ext.tabs && ext.tabs.onActivated) {
+    ext.tabs.onActivated.addListener((activeInfo) => {
+      if (!activeInfo || typeof activeInfo.tabId !== 'number') return;
+      if (currentWindowId !== null && activeInfo.windowId !== currentWindowId) return;
+      loadActiveTab(activeInfo.tabId);
+    });
+  }
+
+  if (ext.tabs && ext.tabs.onUpdated) {
+    ext.tabs.onUpdated.addListener((tabId, changeInfo) => {
+      if (tabId !== activeTabId) return;
+      if (changeInfo.url || changeInfo.status === 'complete') {
+        loadActiveTab(tabId);
+      }
+    });
+  }
+
+  window.addEventListener('focus', () => {
+    loadActiveTab();
+  });
 
   ext.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== 'local') return;
     if (changes[Storage.SETTINGS_KEY]) {
       settings = Storage.normalizeSettings(changes[Storage.SETTINGS_KEY].newValue);
-      els.globalEnabled.checked = settings.enabled;
-      els.muteToggle.checked = settings.muteDuringBlackout;
-      els.markersToggle.checked = settings.showTimelineMarkers;
+      applySettingsToUI();
     }
     if (currentVideoId) {
       const key = Storage.videoStorageKey(currentVideoId);
@@ -507,6 +957,14 @@
           resetForm();
         }
         renderRanges();
+      }
+    }
+    if (showingLibrary) {
+      const libraryChanged = Object.keys(changes).some(
+        (k) => k === Storage.TITLES_KEY || k.startsWith(Storage.VIDEO_KEY_PREFIX)
+      );
+      if (libraryChanged) {
+        renderLibrary();
       }
     }
   });
